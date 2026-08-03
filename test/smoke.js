@@ -50,6 +50,42 @@ app.whenReady().then(async () => {
       refreshFleetBadges();
       assert('fleet badge counts overdue + open', document.getElementById('fleet-badge').textContent === '2');
 
+      // ── Auto BIT trackers derived from CHP 108 sheets ──
+      const sigsOn = d => { const s = []; for (let i = 0; i < 12; i++) s.push({ n: '', d: '' }); s[0].d = d; return s; };
+      bitDB = {
+        '77701|2025|truck':  { sigs: sigsOn(daysAgo(300)) },   // older year, same unit
+        '77701|2026|truck':  { sigs: sigsOn(daysAgo(100)) },   // latest signature wins
+        '77702|2026|truck':  { sigs: sigsOn(daysAgo(10)) },
+        '77703|2026|trailer':{ sigs: sigsOn('') },             // sheet started, never signed
+        '77704|2026|truck':  { sigs: sigsOn(daysAgo(5)) }      // has a manual tracker below
+      };
+      assert('bitLastSigned takes the latest date across years', bitLastSigned('77701') === daysAgo(100));
+      let auto = autoBitTrackers();
+      const byUnit = c => auto.find(t => t.unit === c);
+      assert('auto BIT tracker uses a 90-day interval', byUnit('77701').intervalDays === 90);
+      assert('BIT signed 100 days ago → over', trackerStatus(byUnit('77701')).level === 'over');
+      assert('BIT signed 10 days ago → ok', trackerStatus(byUnit('77702')).level === 'ok');
+      assert('unsigned BIT sheet → no due data', trackerStatus(byUnit('77703')).level === 'none');
+
+      // A tech's own BIT tracker for a unit suppresses the derived one
+      trackersData.push({ id: 't2', unit: '77704', name: 'BIT inspection', intervalDays: '90', lastDate: daysAgo(5), intervalMiles: '', lastMiles: '' });
+      auto = autoBitTrackers();
+      assert('manual BIT tracker suppresses the auto one', !auto.some(t => t.unit === '77704'));
+      assert('auto trackers still cover the other units', auto.length === 3);
+
+      // Overdue BIT units must reach the toolbar badge without opening the tab
+      refreshFleetBadges();
+      assert('overdue BIT counts toward the fleet badge', document.getElementById('fleet-badge').textContent === '3');
+
+      byId('trk-search').value = '';
+      renderTrackers();
+      const trk = document.getElementById('trackers-content').innerHTML;
+      assert('auto rows offer Open Sheet, not Del', /data-trk-sheet="77701"/.test(trk) && !/data-trk-del="bit:77701"/.test(trk));
+      assert('unsigned sheet explains itself', /no signed inspection date yet/.test(trk));
+
+      bitDB = {};
+      trackersData = trackersData.filter(t => t.id === 't1');
+
       // ── Defect auto-capture: service form ──
       const sel = document.querySelector('#sr-wrap .check-item select');
       sel.value = 'Leaking';
@@ -75,6 +111,64 @@ app.whenReady().then(async () => {
       const uf = document.getElementById('unitfile-content').innerHTML;
       assert('unit file aggregates defects/trackers/history/BIT/PDFs',
         /Horn/.test(uf) && /Oil/.test(uf) && /J1/.test(uf) && /1 of 12/.test(uf) && /BIT-CHP108/.test(uf));
+
+      // ── Management dashboard ──
+      const thisMonth = iso(new Date()).slice(0, 7);
+      bitDB = {
+        '88801|2026|truck': { sigs: sigsOn(daysAgo(120)) },  // overdue
+        '88802|2026|truck': { sigs: sigsOn(daysAgo(5)) }     // fine
+      };
+      trackersData = [{ id: 'p1', unit: '88803', name: 'Oil change', intervalDays: '90', lastDate: daysAgo(200), intervalMiles: '', lastMiles: '' }];
+      defectsData = [
+        { id: 'a1', unit: '88801', status: 'open', item: 'Brakes', date: daysAgo(2) },
+        { id: 'a2', unit: '88801', status: 'open', item: 'Lights', date: daysAgo(15) },
+        { id: 'a3', unit: '88802', status: 'open', item: 'Horn',   date: daysAgo(60) },
+        { id: 'a4', unit: '88802', status: 'resolved', item: 'Old', date: daysAgo(90) }
+      ];
+      historyData = [
+        { date: thisMonth + '-01', equipment: '88801', technician: 'Dana', status: 'Ready for Service' },
+        { date: thisMonth + '-02', equipment: '88802', technician: 'Dana', status: 'Ready for Service' },
+        { date: thisMonth + '-03', equipment: '88803', technician: '',     savedBy: 'jsmith', status: 'Ready for Service' },
+        { date: '2020-01-01',      equipment: '88801', technician: 'Old',  status: 'Ready for Service' }
+      ];
+      const ds = dashStats();
+      assert('dashboard counts overdue BIT', ds.bitOver === 1 && ds.bitOk === 1 && ds.bitTotal === 2);
+      assert('dashboard separates PM from BIT trackers', ds.pmOver === 1);
+      assert('dashboard counts only open defects', ds.openDefects === 3);
+      assert('dashboard ages defects into buckets',
+        ds.buckets.map(b => b.n).join(',') === '1,1,1');
+      assert('dashboard counts records for this month only', ds.monthRecords === 3);
+      assert('dashboard groups throughput by technician', ds.byTech['Dana'] === 2);
+      assert('dashboard falls back to the saved-by account when unsigned', ds.byTech['jsmith'] === 1);
+
+      // The dashboard is a PIN-gated tab, not a modal. With no preload in the
+      // smoke harness requirePin short-circuits to granted, so this exercises
+      // the tab wiring; the gate itself is covered by the admin integration run.
+      assert('dashboard tab starts locked and hidden',
+        dashUnlocked === false && document.getElementById('dash-wrap').hidden === true);
+      openDashboardTab();
+      assert('unlocking switches to the dashboard tab',
+        activeTab === 'dash' && document.getElementById('dash-wrap').hidden === false);
+      assert('the other tabs are hidden while on the dashboard',
+        document.getElementById('sr-wrap').hidden === true &&
+        document.getElementById('bit-wrap').hidden === true);
+      assert('the dashboard tab is marked active',
+        document.getElementById('tab-dash').classList.contains('active') &&
+        !document.getElementById('tab-sr').classList.contains('active'));
+      assert('the padlock drops once unlocked',
+        !/128274|\u{1F512}/u.test(document.getElementById('tab-dash').innerHTML));
+
+      renderDashboard();
+      const dash = document.getElementById('dash-content').innerHTML;
+      assert('dashboard renders BIT compliance rows', /88801/.test(dash) && /OVERDUE/.test(dash));
+      assert('dashboard renders every section',
+        /BIT Compliance/.test(dash) && /Open Defects by Age/.test(dash) && /by Technician/.test(dash));
+      assert('dashboard bars stay within the track',
+        !/width:\s*(\d{3,})%/.test(dash));
+      assert('live indicator is stamped', /Live/.test(document.getElementById('dash-live').innerHTML));
+
+      bitDB = {};
+      showTab('bit');   // back off the dashboard before the print check
 
       // ── Prepare BIT print view for the page-count check ──
       document.getElementById('bit-mil-0').value = '123456';

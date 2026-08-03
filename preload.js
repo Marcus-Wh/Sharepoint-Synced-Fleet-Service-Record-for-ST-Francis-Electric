@@ -33,6 +33,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   verifyPin:            (pin)   => ipcRenderer.invoke('verify-pin', pin),
   setPin:               (pin)   => ipcRenderer.invoke('set-pin', pin),
 
+  // Backup / restore (PIN re-verified in main, not trusted from here)
+  listBackups:          (pin)   => ipcRenderer.invoke('list-backups', pin),
+  restoreBackup:        (data)  => ipcRenderer.invoke('restore-backup', data),
+
   // Service history
   getHistory:           ()      => ipcRenderer.invoke('get-history'),
   appendHistory:        (entry) => ipcRenderer.invoke('append-history', entry),
@@ -53,6 +57,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Auto-update
   checkUpdate:          ()      => ipcRenderer.invoke('check-update'),
   applyUpdate:          (dir)   => ipcRenderer.invoke('apply-update', dir),
+
+  // Live updates — fires when another tech's work syncs into the shared
+  // folder. Returns an unsubscribe function; the callback gets no arguments,
+  // so no main-process event object ever reaches the renderer.
+  onSharedDataChanged: (cb) => {
+    if (typeof cb !== 'function') return () => {};
+    const handler = () => cb();
+    ipcRenderer.on('shared-data-changed', handler);
+    return () => ipcRenderer.removeListener('shared-data-changed', handler);
+  },
 
   // Focus restore — call after a native confirm() dialog returns control
   restoreFocus:         ()      => ipcRenderer.invoke('restore-focus'),
