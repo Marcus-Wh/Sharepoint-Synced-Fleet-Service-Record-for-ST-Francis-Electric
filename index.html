@@ -221,6 +221,24 @@
   .badge-yellow { background:#fff3cd; color:#856404; }
   .badge-gray { background:#e9ecef; color:#495057; }
 
+  /* Dashboard — stat tiles and a single-hue magnitude bar. No categorical
+     palette here on purpose: status is carried by the badge tokens above,
+     which always ship with a word, so nothing is encoded by color alone. */
+  .dash-tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; }
+  .dash-tile { border:1px solid var(--rule); border-radius:4px; padding:12px 14px; }
+  .dash-tile.alert { border-color:#c0392b; border-width:2px; padding:11px 13px; }
+  .dash-tile .n { font-size:30px; font-weight:700; line-height:1.05; }
+  .dash-tile .l { font-size:10px; font-weight:700; letter-spacing:1px; text-transform:uppercase; color:var(--meta-color); margin-top:5px; }
+  .dash-tile .s { font-size:11px; color:var(--meta-color); margin-top:7px; }
+  .dash-section { font-size:11px; font-weight:700; letter-spacing:1px; text-transform:uppercase; color:var(--meta-color); margin:20px 0 8px; }
+  .dash-bar-row { display:flex; align-items:center; gap:10px; margin-bottom:5px; font-size:12px; }
+  .dash-bar-label { width:150px; color:var(--meta-color); flex:none; }
+  .dash-bar-track { flex:1; min-width:0; }
+  .dash-bar-fill { height:12px; border-radius:0 4px 4px 0; background:#c0392b; }
+  .dash-bar-val { width:34px; text-align:right; font-weight:700; flex:none; }
+  .dash-live { font-size:11px; color:var(--meta-color); }
+  .dash-live b { color:#2e7d32; }
+
   /* ── Action buttons ── */
   .action-btn { font-family:'Barlow Condensed',sans-serif; font-size:11px; font-weight:700; letter-spacing:.5px; padding:3px 9px; border:1px solid var(--rule); border-radius:2px; background:var(--page-bg); color:var(--ink); cursor:pointer; white-space:nowrap; }
   .action-btn:hover { border-color:var(--accent); color:var(--accent); }
@@ -391,6 +409,7 @@
       <button class="tb-menu-item" onclick="closeFleetMenu();openTrackers()">&#128276; Trackers<span class="tb-badge" id="trk-badge" hidden></span></button>
       <button class="tb-menu-item" onclick="closeFleetMenu();openDefects()">&#9888;&#65039; Defects<span class="tb-badge" id="def-badge" hidden></span></button>
       <button class="tb-menu-item" onclick="closeFleetMenu();openUnitFile()">&#128666; Unit File</button>
+      <button class="tb-menu-item" onclick="closeFleetMenu();openDashboard()">&#128202; Dashboard</button>
     </div>
   </div>
   <button class="tb-btn" onclick="uploadScan()" title="Upload a phone photo or scan of a paper service record">&#128247; Upload</button>
@@ -480,9 +499,15 @@
   <div class="modal-panel" style="width:820px">
     <div class="modal-header">
       <span class="modal-title">&#9881; Equipment Manager</span>
+      <button class="tb-btn" onclick="openChangePin()" title="Change the admin PIN that unlocks this screen">&#128273; Change PIN</button>
+      <button class="tb-btn" onclick="openRestore()" title="Roll the shared data files back to a daily snapshot">&#9851; Restore Backup</button>
       <button class="modal-close" onclick="closeModal('equip-modal')">&times;</button>
     </div>
     <div class="modal-body">
+      <div id="pin-default-warning" hidden style="margin-bottom:14px;padding:10px 12px;border:1px solid #c0392b;border-radius:4px;font-size:12px">
+        <strong>This app is still using the default admin PIN.</strong>
+        Anyone who has seen the README can open this screen. Click <strong>Change PIN</strong> above before rolling out to techs.
+      </div>
       <div style="margin-bottom:16px;padding-bottom:14px;border-bottom:1px solid var(--rule)">
         <div style="font-size:11px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:var(--meta-color);margin-bottom:10px">Add / Edit Equipment</div>
         <div class="form-row">
@@ -589,6 +614,41 @@
         <input type="text" id="parts-search" placeholder="Filter by job, part #, or description..." style="border:1px solid var(--rule);border-radius:3px;padding:6px 10px;width:340px;font-family:'Barlow',sans-serif;font-size:12px;background:var(--page-bg);color:var(--ink);outline:none" oninput="renderParts()">
       </div>
       <div id="parts-content"><div class="empty-state">Loading...</div></div>
+    </div>
+  </div>
+</div>
+
+<!-- Management dashboard modal -->
+<div class="modal-overlay" id="dashboard-modal" hidden>
+  <div class="modal-panel" style="width:1000px">
+    <div class="modal-header">
+      <span class="modal-title">&#128202; Fleet Dashboard</span>
+      <span class="dash-live" id="dash-live"></span>
+      <button class="tb-btn" onclick="exportDashboardCSV()" title="Export this summary for the office">&#128228; Export CSV</button>
+      <button class="modal-close" onclick="closeModal('dashboard-modal')">&times;</button>
+    </div>
+    <div class="modal-body">
+      <div id="dash-content"><div class="empty-state">Loading&hellip;</div></div>
+    </div>
+  </div>
+</div>
+
+<!-- Restore from backup modal -->
+<div class="modal-overlay" id="restore-modal" hidden>
+  <div class="modal-panel" style="width:640px">
+    <div class="modal-header">
+      <span class="modal-title">&#9851; Restore From Backup</span>
+      <button class="modal-close" onclick="closeModal('restore-modal')">&times;</button>
+    </div>
+    <div class="modal-body">
+      <div style="margin-bottom:14px;padding:10px 12px;border:1px solid #c0392b;border-radius:4px;font-size:12px">
+        <strong>This affects the whole shop, not just this PC.</strong>
+        Restoring copies that day's data files back into the shared folder, and OneDrive
+        syncs them to everyone. Work done since that snapshot will be rolled back.
+        The current files are copied to a <code>pre-restore-&hellip;</code> folder first,
+        so this can be undone.
+      </div>
+      <div id="restore-content"><div class="empty-state">Loading&hellip;</div></div>
     </div>
   </div>
 </div>
@@ -1268,7 +1328,9 @@ async function submitPin() {
   const pin=document.getElementById('pin-input').value;
   try {
     const ok=await window.electronAPI.verifyPin(pin);
-    if (ok) { document.getElementById('pin-overlay').hidden=true; if(pinCallback){pinCallback(true);pinCallback=null;} }
+    // The PIN is handed to the callback so admin actions can re-present it to
+    // main, which verifies it again rather than trusting this gate.
+    if (ok) { document.getElementById('pin-overlay').hidden=true; if(pinCallback){pinCallback(true,pin);pinCallback=null;} }
     else { document.getElementById('pin-error').textContent='Incorrect PIN.'; document.getElementById('pin-input').value=''; document.getElementById('pin-input').focus(); }
   } catch(_) { document.getElementById('pin-error').textContent='Error verifying PIN.'; }
 }
@@ -1280,7 +1342,28 @@ function closeModal(id) { document.getElementById(id).hidden=true; }
 document.querySelectorAll('.modal-overlay').forEach(mo => mo.addEventListener('click', e => { if(e.target===mo) mo.hidden=true; }));
 
 // ── Equipment Manager ─────────────────────────────────────────────────────
-function openEquipmentManager() { requirePin(ok => { if(!ok) return; renderEquipTable(); document.getElementById('equip-modal').hidden=false; }); }
+function openEquipmentManager() { requirePin(ok => { if(!ok) return; renderEquipTable(); refreshPinWarning(); document.getElementById('equip-modal').hidden=false; }); }
+
+// The PIN is stored as a salted hash, so it can't be reset by hand-editing the
+// config file any more — this is now the only way to rotate it.
+async function refreshPinWarning() {
+  const el = document.getElementById('pin-default-warning');
+  if (!el || !window.electronAPI) return;
+  try { const cfg = await window.electronAPI.getConfig(); el.hidden = !(cfg && cfg.pinIsDefault); } catch(_) {}
+}
+async function openChangePin() {
+  const a = await sfPromptSecret('Enter a new admin PIN. Techs need this to open Equipment Manager.', 'Change Admin PIN');
+  if (a === null) return;
+  if (!a) { await sfAlert('PIN cannot be empty. Nothing was changed.', 'Change Admin PIN'); return; }
+  const b = await sfPromptSecret('Re-enter the new PIN to confirm.', 'Change Admin PIN');
+  if (b === null) return;
+  if (a !== b) { await sfAlert('Those PINs did not match. Nothing was changed.', 'Change Admin PIN'); return; }
+  try {
+    const r = await window.electronAPI.setPin(a);
+    if (r && r.ok) { await sfAlert('Admin PIN updated. Write it down somewhere safe — it cannot be recovered from the config file.', 'Change Admin PIN'); refreshPinWarning(); }
+    else await sfAlert('Could not save the new PIN.', 'Change Admin PIN');
+  } catch(_) { await sfAlert('Could not save the new PIN.', 'Change Admin PIN'); }
+}
 
 function renderEquipTable() {
   const q=((document.getElementById('equip-search')||{}).value||'').toLowerCase();
@@ -1339,15 +1422,16 @@ function renderHistory() {
   const q = ((document.getElementById('history-search') || {}).value || '').toLowerCase();
   const el = document.getElementById('history-content');
   const rows = [...historyData].reverse().filter(h =>
-    !q || ((h.equipment||'') + ' ' + (h.technician||'') + ' ' + (h.job||'') + ' ' + (h.date||'')).toLowerCase().includes(q));
+    !q || ((h.equipment||'') + ' ' + (h.technician||'') + ' ' + (h.job||'') + ' ' + (h.date||'') + ' ' + (h.savedBy||'')).toLowerCase().includes(q));
   if (!rows.length) { el.innerHTML = '<div class="empty-state">No service records found.</div>'; return; }
   el.innerHTML =
-    '<table class="data-table"><thead><tr><th>Date</th><th>Unit #</th><th>Job #</th><th>Technician</th><th>Status</th><th>Notes</th><th></th></tr></thead><tbody>' +
+    '<table class="data-table"><thead><tr><th>Date</th><th>Unit #</th><th>Job #</th><th>Technician</th><th>Saved By</th><th>Status</th><th>Notes</th><th></th></tr></thead><tbody>' +
     rows.map(h =>
       '<tr><td>' + escHtml(h.date || '') + '</td>' +
       '<td><strong>' + escHtml(h.equipment || '') + '</strong></td>' +
       '<td>' + escHtml(h.job || '') + '</td>' +
       '<td>' + escHtml(h.technician || '') + '</td>' +
+      '<td>' + savedByCell(h) + '</td>' +
       '<td>' + badgeForStatus(h.status) + '</td>' +
       '<td style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' + escHtml(h.notes || '') + '">' +
         escHtml((h.notes || '').slice(0, 60)) + '</td>' +
@@ -1356,6 +1440,15 @@ function renderHistory() {
         : '') + '</td>' +
       '</tr>'
     ).join('') + '</tbody></table>';
+}
+// The Windows account that actually wrote the record, stamped in the main
+// process. Records written before v1.5 have no stamp — show a dash rather
+// than implying we know who saved them.
+function savedByCell(x) {
+  if (!x || !x.savedBy) return '<span style="color:var(--meta-color)">&mdash;</span>';
+  const when = x.savedAt ? String(x.savedAt).replace('T', ' ').slice(0, 16) : '';
+  return '<span title="' + escHtml(x.savedPc ? x.savedPc + (when ? ' · ' + when : '') : when) + '">' +
+    escHtml(x.savedBy) + '</span>';
 }
 function badgeForStatus(s) {
   if (!s) return '<span class="badge badge-gray">—</span>';
@@ -1567,14 +1660,17 @@ function exportPartsCSV() {
   jobs.forEach(job=>(partsData[job]||[]).forEach(p=>{
     lines.push([job,p.part,p.desc,p.qty,p.vendor,p.notes].map(csvCell).join(','));
   }));
-  // BOM so Excel opens UTF-8 correctly; CRLF line endings for Windows/Excel.
+  downloadCSV(lines, 'parts-list-'+new Date().toISOString().slice(0,10)+'.csv');
+  msg.textContent='Exported.'; setTimeout(()=>{msg.textContent='';},3000);
+}
+// BOM so Excel opens UTF-8 correctly; CRLF line endings for Windows/Excel.
+function downloadCSV(lines, filename) {
   const blob=new Blob(['﻿'+lines.join('\r\n')], {type:'text/csv;charset=utf-8'});
   const url=URL.createObjectURL(blob);
   const a=document.createElement('a');
-  a.href=url; a.download='parts-list-'+new Date().toISOString().slice(0,10)+'.csv';
+  a.href=url; a.download=filename;
   document.body.appendChild(a); a.click(); document.body.removeChild(a);
   setTimeout(()=>URL.revokeObjectURL(url), 1000);
-  msg.textContent='Exported.'; setTimeout(()=>{msg.textContent='';},3000);
 }
 // Map CSV header names → field indices. Recognized columns are case-insensitive;
 // if no header row is detected, falls back to positional order: Job, Part, Desc, Vendor, Notes.
@@ -1667,6 +1763,7 @@ function _sfShowDialog(opts) {
     const input = document.getElementById('sf-dialog-input');
     _sfDialogPrompt = !!opts.prompt;
     input.hidden = !opts.prompt;
+    input.type = opts.masked ? 'password' : 'text';
     document.getElementById('sf-dialog-list').innerHTML = (opts.prompt && Array.isArray(opts.suggestions))
       ? opts.suggestions.map(s => '<option value="' + escHtml(s) + '">').join('') : '';
     if (opts.prompt) input.value = opts.defaultValue || '';
@@ -1678,6 +1775,7 @@ function _sfDialogClose(value) {
   const input = document.getElementById('sf-dialog-input');
   const result = _sfDialogPrompt ? (value ? input.value.trim() : null) : value;
   _sfDialogPrompt = false;
+  input.type = 'text';  // don't leave a later plain prompt masked
   document.getElementById('sf-dialog-modal').hidden = true;
   if (_sfDialogResolve) { const r = _sfDialogResolve; _sfDialogResolve = null; r(result); }
 }
@@ -1687,6 +1785,9 @@ function sfAlert(message, title)         { return _sfShowDialog({ message, title
 function sfConfirm(message, title, opts) { return _sfShowDialog(Object.assign({ message, title: title || 'Confirm', confirm: true }, opts || {})); }
 // sfPrompt(message, title?, defaultValue?) — text input; resolves the trimmed string, or null on cancel
 function sfPrompt(message, title, defaultValue, suggestions) { return _sfShowDialog({ message, title: title || 'Enter', confirm: true, prompt: true, defaultValue: defaultValue || '', suggestions: suggestions }); }
+// Same as sfPrompt but the field is masked — used for PIN entry so a new PIN
+// isn't left on screen in a shop where someone is standing behind you.
+function sfPromptSecret(message, title) { return _sfShowDialog({ message, title: title || 'Enter', confirm: true, prompt: true, masked: true, defaultValue: '' }); }
 document.getElementById('sf-dialog-ok').addEventListener('click', () => _sfDialogClose(true));
 document.getElementById('sf-dialog-cancel').addEventListener('click', () => _sfDialogClose(false));
 document.getElementById('sf-dialog-modal').addEventListener('click', e => {
@@ -1973,6 +2074,7 @@ async function saveBitNow() {
   if (_bitSaveTimer) { clearTimeout(_bitSaveTimer); _bitSaveTimer = null; }
   const record = collectBitRecord();  // synchronous DOM read — safe before any re-render
   bitDB[bitLoadedKey] = record;
+  refreshFleetBadges();  // a new signature date resets this unit's 90-day clock
   if (window.electronAPI && window.electronAPI.saveBit) {
     try {
       const r = await window.electronAPI.saveBit({ key: bitLoadedKey, record });
@@ -2169,11 +2271,60 @@ function trackerBadge(s) {
   return '<span class="badge badge-gray">&mdash;</span>';
 }
 
+// ── Auto BIT trackers (CHP 108, 90-day) ────────────────────────────────────
+// California requires a terminal safety inspection every 90 days. The CHP 108
+// sheets already record when each one happened; nothing was reading them back
+// out to say a unit is coming due. These trackers are derived on read rather
+// than written into sf-trackers.json: no migration, no extra writes to a
+// OneDrive-shared file, and they can never drift from the sheets themselves.
+const BIT_INTERVAL_DAYS = 90;
+
+// The trackers modal can be opened before the BIT tab has ever been shown,
+// so sf-bit.json may not be loaded yet.
+async function ensureBitDB() {
+  if (bitInited || Object.keys(bitDB).length) return;
+  if (window.electronAPI && window.electronAPI.getBit) {
+    try { bitDB = await window.electronAPI.getBit() || {}; } catch (_) {}
+  }
+}
+
+// Latest signed inspection date for a unit, across every year and form type.
+// The inspector signature block is where the date of an inspection actually
+// lives on the CHP 108 — the mileage columns carry no date.
+function bitLastSigned(code) {
+  let last = '';
+  Object.keys(bitDB).forEach(k => {
+    if (k.split('|')[0] !== code) return;
+    const sigs = (bitDB[k] || {}).sigs || [];
+    sigs.forEach(s => { if (s && s.d && s.d > last) last = s.d; });
+  });
+  return last;
+}
+
+// One virtual tracker per unit that has a CHP 108 sheet. A unit with a sheet
+// is a unit in the BIT program — that's the defensible list, and it needs no
+// extra config. Units that should be under BIT but have never had a sheet
+// started won't appear; that gap needs a flag on the equipment record.
+function autoBitTrackers() {
+  const codes = [...new Set(Object.keys(bitDB).map(k => k.split('|')[0]).filter(Boolean))];
+  return codes
+    // If a tech already made their own BIT tracker for this unit, theirs wins.
+    .filter(code => !trackersData.some(t => unitCodeOf(t.unit) === code && /\bbit\b/i.test(t.name || '')))
+    .map(code => ({
+      id: 'bit:' + code, auto: true, unit: code,
+      name: 'BIT Inspection (CHP 108)',
+      intervalDays: BIT_INTERVAL_DAYS, intervalMiles: '',
+      lastDate: bitLastSigned(code), lastMiles: '',
+      notes: 'Auto-tracked from this unit’s CHP 108 sheet'
+    }));
+}
+function allTrackers() { return trackersData.concat(autoBitTrackers()); }
+
 function setBadge(id, n) { const el = byId(id); if (!el) return; el.hidden = !n; el.textContent = n; }
 function refreshFleetBadges() {
   const openDef = defectsData.filter(d => d.status === 'open').length;
   let due = 0;
-  trackersData.forEach(t => { const s = trackerStatus(t); if (s.level === 'over' || s.level === 'soon') due++; });
+  allTrackers().forEach(t => { const s = trackerStatus(t); if (s.level === 'over' || s.level === 'soon') due++; });
   setBadge('def-badge', openDef);
   setBadge('trk-badge', due);
   setBadge('fleet-badge', openDef + due);
@@ -2186,6 +2337,7 @@ async function openTrackers() {
     try { trackersData = await window.electronAPI.getTrackers() || []; } catch (_) {}
     try { mileageData = await window.electronAPI.getMileage() || {}; } catch (_) {}
   }
+  await ensureBitDB();
   refreshTrackerNameList();
   renderTrackers();
   refreshFleetBadges();
@@ -2265,7 +2417,7 @@ function renderTrackers() {
   const q = (byId('trk-search').value || '').toLowerCase();
   const el = byId('trackers-content');
   const order = { over: 0, soon: 1, ok: 2, none: 3 };
-  const rows = trackersData
+  const rows = allTrackers()
     .filter(t => !q || ((t.unit || '') + ' ' + (t.name || '') + ' ' + (t.notes || '')).toLowerCase().includes(q))
     .map(t => ({ t, s: trackerStatus(t) }))
     .sort((a, b) => (order[a.s.level] - order[b.s.level]) || String(a.t.unit).localeCompare(String(b.t.unit), undefined, { numeric: true }));
@@ -2280,15 +2432,31 @@ function renderTrackers() {
         '<td>' + escHtml(iv) + '</td>' +
         '<td>' + escHtml(t.lastDate || '') + (t.lastMiles ? ' @ ' + escHtml(String(t.lastMiles)) : '') + '</td>' +
         '<td>' + escHtml(trackerDueDate(t)) + '</td>' +
-        '<td style="font-size:11px">' + s.detail + '</td>' +
-        '<td style="white-space:nowrap"><button class="action-btn" data-trk-done="' + t.id + '">&#10003; Done</button> ' +
-        '<button class="action-btn" data-trk-edit="' + t.id + '">Edit</button> ' +
-        '<button class="action-btn danger" data-trk-del="' + t.id + '">Del</button></td></tr>';
+        '<td style="font-size:11px">' + (s.detail ||
+          (t.auto ? '<span style="color:var(--meta-color)">sheet started, no signed inspection date yet</span>' : '')) + '</td>' +
+        // Auto rows aren't editable — a BIT inspection is "done" when the
+        // inspector signs the sheet, so the sheet is the only place to say so.
+        '<td style="white-space:nowrap">' + (t.auto
+          ? '<button class="action-btn" data-trk-sheet="' + escHtml(t.unit) + '">Open Sheet</button>'
+          : '<button class="action-btn" data-trk-done="' + t.id + '">&#10003; Done</button> ' +
+            '<button class="action-btn" data-trk-edit="' + t.id + '">Edit</button> ' +
+            '<button class="action-btn danger" data-trk-del="' + t.id + '">Del</button>') + '</td></tr>';
     }).join('') + '</tbody></table>';
+}
+// Jump from an overdue BIT row straight to that unit's CHP 108 sheet.
+async function openBitSheetFor(code) {
+  closeModal('trackers-modal');
+  // showTab fires initBit without awaiting it; init first so the unit we set
+  // below isn't wiped by the grid render that initBit does.
+  if (!bitInited) await initBit();
+  showTab('bit');
+  byId('bit-unit').value = code;
+  bitUnitChanged();
 }
 document.addEventListener('click', e => {
   const done = e.target.closest('[data-trk-done]'); if (done) { trackerDone(done.getAttribute('data-trk-done')); return; }
   const ed = e.target.closest('[data-trk-edit]');   if (ed)   { editTracker(ed.getAttribute('data-trk-edit')); return; }
+  const sheet = e.target.closest('[data-trk-sheet]'); if (sheet) { openBitSheetFor(sheet.getAttribute('data-trk-sheet')); return; }
   const del = e.target.closest('[data-trk-del]');   if (del)  { deleteTracker(del.getAttribute('data-trk-del')); }
 });
 
@@ -2363,8 +2531,10 @@ function renderDefects() {
       '<td>' + sourceBadge(d.source) + '</td>' +
       '<td>' + escHtml(d.item || '') + '</td>' +
       '<td style="max-width:220px">' + escHtml(d.desc || '') +
-        (d.status === 'resolved' && d.resolution ? '<div style="font-size:10px;color:var(--meta-color)">Fixed: ' + escHtml(d.resolution) + ' (' + escHtml(d.resolvedDate || '') + (d.resolvedBy ? ', ' + escHtml(d.resolvedBy) : '') + ')</div>' : '') + '</td>' +
-      '<td>' + escHtml(d.reportedBy || '') + '</td>' +
+        (d.status === 'resolved' && d.resolution ? '<div style="font-size:10px;color:var(--meta-color)">Fixed: ' + escHtml(d.resolution) + ' (' + escHtml(d.resolvedDate || '') + (d.resolvedBy ? ', ' + escHtml(d.resolvedBy) : '') + ')' +
+          (d.savedBy ? ' <span title="Windows account that recorded the fix">[' + escHtml(d.savedBy) + ']</span>' : '') + '</div>' : '') + '</td>' +
+      '<td>' + escHtml(d.reportedBy || '') +
+        (d.createdBy ? '<div style="font-size:10px;color:var(--meta-color)" title="Windows account that logged this defect">' + escHtml(d.createdBy) + '</div>' : '') + '</td>' +
       '<td>' + (d.status === 'open' ? '<span class="badge badge-red">OPEN</span>' : '<span class="badge badge-green">RESOLVED</span>') + '</td>' +
       '<td style="white-space:nowrap">' + (d.status === 'open'
         ? '<button class="action-btn" data-def-resolve="' + d.id + '">&#10003; Resolve</button>'
@@ -2519,6 +2689,185 @@ function renderUnitFile() {
 byId('uf-unit').addEventListener('change', renderUnitFile);
 byId('uf-unit').addEventListener('input', () => { if (!byId('uf-unit').value.trim()) renderUnitFile(); });
 
+// ── Management dashboard ────────────────────────────────────────────────────
+// Read-only roll-up for whoever is answering for the fleet. Everything here is
+// derived from data the techs already produce; nothing new is asked of them.
+let _dashLoading = false;
+
+async function loadFleetData() {
+  if (!window.electronAPI) return;
+  try { historyData  = await window.electronAPI.getHistory()  || []; } catch (_) {}
+  try { defectsData  = await window.electronAPI.getDefects()  || []; } catch (_) {}
+  try { trackersData = await window.electronAPI.getTrackers() || []; } catch (_) {}
+  try { mileageData  = await window.electronAPI.getMileage()  || {}; } catch (_) {}
+  try { bitDB        = await window.electronAPI.getBit()      || {}; } catch (_) {}
+}
+
+async function openDashboard() {
+  byId('dashboard-modal').hidden = false;
+  byId('dash-content').innerHTML = '<div class="empty-state">Loading&hellip;</div>';
+  await refreshDashboard();
+}
+async function refreshDashboard() {
+  if (_dashLoading) return;
+  _dashLoading = true;
+  try { await loadFleetData(); } finally { _dashLoading = false; }
+  renderDashboard();
+  refreshFleetBadges();
+}
+
+function dashStats() {
+  const monthPrefix = todayStr().slice(0, 7);
+  const bit = allTrackers().filter(t => t.auto || /\bbit\b/i.test(t.name || ''));
+  const pm  = allTrackers().filter(t => !(t.auto || /\bbit\b/i.test(t.name || '')));
+  const count = (list, lvl) => list.filter(t => trackerStatus(t).level === lvl).length;
+  const open = defectsData.filter(d => d.status === 'open');
+
+  // Age buckets for open defects — how long the shop has been sitting on them
+  const age = d => { const n = daysUntil(d.date, 0); return n == null ? 0 : -n; };
+  const buckets = [
+    { label: '0–7 days',    n: open.filter(d => age(d) <= 7).length },
+    { label: '8–30 days',   n: open.filter(d => age(d) > 7 && age(d) <= 30).length },
+    { label: 'Over 30 days', n: open.filter(d => age(d) > 30).length }
+  ];
+
+  // Throughput this month, by the name the tech signed with
+  const byTech = {};
+  historyData.filter(h => String(h.date || '').startsWith(monthPrefix)).forEach(h => {
+    const who = (h.technician || '').trim() || (h.savedBy || '').trim() || '(unattributed)';
+    byTech[who] = (byTech[who] || 0) + 1;
+  });
+
+  return {
+    bitOver: count(bit, 'over'), bitSoon: count(bit, 'soon'),
+    bitOk: count(bit, 'ok'), bitUnknown: count(bit, 'none'), bitTotal: bit.length,
+    pmOver: count(pm, 'over'), pmSoon: count(pm, 'soon'),
+    openDefects: open.length, buckets,
+    monthRecords: historyData.filter(h => String(h.date || '').startsWith(monthPrefix)).length,
+    byTech, bitRows: bit.map(t => ({ t, s: trackerStatus(t) })), monthPrefix
+  };
+}
+
+function renderDashboard() {
+  const d = dashStats();
+  const tile = (n, label, sub, alert) =>
+    '<div class="dash-tile' + (alert ? ' alert' : '') + '"><div class="n">' + n + '</div>' +
+    '<div class="l">' + label + '</div>' + (sub ? '<div class="s">' + sub + '</div>' : '') + '</div>';
+
+  let html = '<div class="dash-tiles">' +
+    tile(d.bitOver, 'BIT Overdue', d.bitTotal + ' units in the BIT program', d.bitOver > 0) +
+    tile(d.bitSoon, 'BIT Due Soon', 'within 14 days') +
+    tile(d.openDefects, 'Open Defects', d.buckets[2].n + ' over 30 days old', d.buckets[2].n > 0) +
+    tile(d.pmOver, 'PM Overdue', d.pmSoon + ' due soon') +
+    tile(d.monthRecords, 'Records This Month', d.monthPrefix) +
+    '</div>';
+
+  // ── BIT compliance detail — the part that carries regulatory risk ──
+  html += '<div class="dash-section">BIT Compliance (CHP 108, 90-day)</div>';
+  if (!d.bitRows.length) {
+    html += '<div class="empty-state">No CHP 108 sheets yet. A unit joins this list once its first BIT sheet is started.</div>';
+  } else {
+    const order = { over: 0, soon: 1, none: 2, ok: 3 };
+    html += '<table class="data-table"><thead><tr><th>Status</th><th>Unit #</th><th>Last Signed</th><th>Next Due</th><th>Countdown</th></tr></thead><tbody>' +
+      d.bitRows.sort((a, b) => (order[a.s.level] - order[b.s.level]) ||
+          String(a.t.unit).localeCompare(String(b.t.unit), undefined, { numeric: true }))
+        .map(({ t, s }) =>
+          '<tr><td>' + trackerBadge(s) + '</td>' +
+          '<td><strong>' + escHtml(t.unit) + '</strong></td>' +
+          '<td>' + escHtml(t.lastDate || '—') + '</td>' +
+          '<td>' + escHtml(trackerDueDate(t) || '—') + '</td>' +
+          '<td style="font-size:11px">' + (s.detail || '<span style="color:var(--meta-color)">no signed inspection date yet</span>') + '</td></tr>'
+        ).join('') + '</tbody></table>';
+  }
+
+  // ── Open defect aging — length encodes the count, one hue, direct labels ──
+  html += '<div class="dash-section">Open Defects by Age</div>';
+  const max = Math.max(1, ...d.buckets.map(b => b.n));
+  html += d.buckets.map(b =>
+    '<div class="dash-bar-row"><div class="dash-bar-label">' + b.label + '</div>' +
+    '<div class="dash-bar-track"><div class="dash-bar-fill" style="width:' +
+      (b.n ? Math.max(2, Math.round(b.n / max * 100)) : 0) + '%"></div></div>' +
+    '<div class="dash-bar-val">' + b.n + '</div></div>').join('');
+
+  // ── Throughput ──
+  html += '<div class="dash-section">Records This Month by Technician</div>';
+  const techs = Object.keys(d.byTech).sort((a, b) => d.byTech[b] - d.byTech[a]);
+  if (!techs.length) html += '<div class="empty-state">No service records logged yet this month.</div>';
+  else html += '<table class="data-table"><thead><tr><th>Technician</th><th>Records</th></tr></thead><tbody>' +
+    techs.map(t => '<tr><td>' + escHtml(t) + '</td><td><strong>' + d.byTech[t] + '</strong></td></tr>').join('') +
+    '</tbody></table>';
+
+  byId('dash-content').innerHTML = html;
+  byId('dash-live').innerHTML = '<b>&#9679; Live</b> &middot; updated ' +
+    new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+}
+
+function exportDashboardCSV() {
+  const d = dashStats();
+  const lines = ['SF Service Record — Fleet Summary,' + todayStr(), '', 'Metric,Value'];
+  lines.push(['BIT overdue', d.bitOver].map(csvCell).join(','));
+  lines.push(['BIT due soon', d.bitSoon].map(csvCell).join(','));
+  lines.push(['BIT compliant', d.bitOk].map(csvCell).join(','));
+  lines.push(['BIT sheets with no signed date', d.bitUnknown].map(csvCell).join(','));
+  lines.push(['Units in BIT program', d.bitTotal].map(csvCell).join(','));
+  lines.push(['PM overdue', d.pmOver].map(csvCell).join(','));
+  lines.push(['Open defects', d.openDefects].map(csvCell).join(','));
+  d.buckets.forEach(b => lines.push(['Open defects ' + b.label, b.n].map(csvCell).join(',')));
+  lines.push(['Records in ' + d.monthPrefix, d.monthRecords].map(csvCell).join(','));
+  lines.push('', 'BIT Compliance,Unit,Last Signed,Next Due,Countdown');
+  d.bitRows.forEach(({ t, s }) => lines.push(['', t.unit, t.lastDate || '',
+    trackerDueDate(t) || '', String(s.detail || '').replace(/<[^>]*>/g, '').replace(/&middot;/g, '·')].map(csvCell).join(',')));
+  lines.push('', 'Technician,Records this month');
+  Object.keys(d.byTech).sort((a, b) => d.byTech[b] - d.byTech[a])
+    .forEach(t => lines.push([t, d.byTech[t]].map(csvCell).join(',')));
+  downloadCSV(lines, 'fleet-summary-' + todayStr() + '.csv');
+}
+
+// ── Restore from a daily backup ─────────────────────────────────────────────
+let _restorePin = '';
+function openRestore() {
+  // Re-prompt rather than reusing the Equipment Manager unlock: this one is
+  // destructive and fleet-wide, so it's worth typing the PIN again.
+  requirePin(async (ok, pin) => {
+    if (!ok) return;
+    _restorePin = pin || '';
+    byId('restore-modal').hidden = false;
+    byId('restore-content').innerHTML = '<div class="empty-state">Loading&hellip;</div>';
+    try {
+      const r = await window.electronAPI.listBackups(_restorePin);
+      if (!r || !r.ok) { byId('restore-content').innerHTML = '<div class="empty-state">' + escHtml((r && r.error) || 'Could not read backups.') + '</div>'; return; }
+      const snaps = r.snapshots || [];
+      if (!snaps.length) { byId('restore-content').innerHTML = '<div class="empty-state">No snapshots yet. One is taken automatically the first time the app runs each day.</div>'; return; }
+      byId('restore-content').innerHTML =
+        '<table class="data-table"><thead><tr><th>Snapshot</th><th>Files</th><th></th></tr></thead><tbody>' +
+        snaps.map(s => '<tr><td><strong>' + escHtml(s.stamp) + '</strong></td>' +
+          '<td>' + s.count + '</td>' +
+          '<td><button class="action-btn danger" data-restore="' + escHtml(s.stamp) + '">Restore</button></td></tr>').join('') +
+        '</tbody></table>';
+    } catch (_) { byId('restore-content').innerHTML = '<div class="empty-state">Could not read backups.</div>'; }
+  });
+}
+async function doRestore(stamp) {
+  if (!(await sfConfirm('Roll the shared data files back to ' + stamp + ' for everyone?\n\n' +
+      'Anything logged since then will be rolled back. The current files are copied to a pre-restore folder first.',
+      'Restore ' + stamp, { okLabel: 'Restore' }))) return;
+  try {
+    const r = await window.electronAPI.restoreBackup({ stamp, pin: _restorePin });
+    if (r && r.ok) {
+      closeModal('restore-modal');
+      await sfAlert('Restored ' + r.restored + ' files from ' + stamp + '.\n' +
+        'Previous files were saved to backups\\' + r.safety + '.', 'Restore Complete');
+      await loadFleetData();
+      refreshFleetBadges();
+      if (!byId('dashboard-modal').hidden) renderDashboard();
+    } else await sfAlert((r && r.error) || 'Restore failed.', 'Restore Failed');
+  } catch (_) { await sfAlert('Restore failed.', 'Restore Failed'); }
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-restore]');
+  if (b) doRestore(b.getAttribute('data-restore'));
+});
+
 async function initFleet() {
   byId('unit-datalist').innerHTML = equipmentDB.map(a =>
     '<option value="' + escHtml(a.code + (a.desc ? ' ' + a.desc : '')) + '">').join('');
@@ -2527,8 +2876,20 @@ async function initFleet() {
     try { defectsData = await window.electronAPI.getDefects() || []; } catch (_) { defectsData = []; }
     try { mileageData = await window.electronAPI.getMileage() || {}; } catch (_) { mileageData = {}; }
   }
+  // Loaded at startup so an overdue BIT shows in the toolbar badge without
+  // the tech having to open the BIT tab first.
+  await ensureBitDB();
   byId('trk-last-date').value = todayStr();
   refreshFleetBadges();
+
+  // Live updates: main watches the shared folder and tells us when another
+  // tech's work syncs in. Only the read-only dashboard re-renders on its own —
+  // refreshing a form or a modal the tech is typing into would fight them.
+  if (window.electronAPI && window.electronAPI.onSharedDataChanged) {
+    window.electronAPI.onSharedDataChanged(() => {
+      if (!byId('dashboard-modal').hidden) refreshDashboard();
+    });
+  }
 }
 
 // ── Init ──────────────────────────────────────────────────────────────────

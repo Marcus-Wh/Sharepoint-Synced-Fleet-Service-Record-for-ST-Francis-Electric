@@ -32,5 +32,12 @@ check('every preload IPC channel has a main-process handler', () => {
   if (missing.length) throw new Error('no ipcMain.handle for: ' + missing.join(', '));
 });
 
+check('every preload push channel is sent by main', () => {
+  const listened = [...preSrc.matchAll(/ipcRenderer\.on\('([^']+)'/g)].map(m => m[1]);
+  const sent = new Set([...mainSrc.matchAll(/webContents\.send\('([^']+)'/g)].map(m => m[1]));
+  const missing = listened.filter(c => !sent.has(c));
+  if (missing.length) throw new Error('nothing in main sends: ' + missing.join(', '));
+});
+
 console.log(failed ? failed + ' FAILURE(S)' : 'ALL PASS');
 process.exitCode = failed ? 1 : 0;

@@ -63,15 +63,34 @@ This app replaces it with a single-screen, scrollable form that:
 - Prints as a **one-page landscape PDF**, auto-filed into the same
   `YYYY-MM` folders as regular service records
 
+### Fleet management
+- **Maintenance Trackers** , per-unit reminders on a day and/or
+  mileage interval, with OVERDUE / DUE SOON badges
+- **Automatic BIT tracking** , every unit with a CHP 108 sheet gets a
+  90-day tracker derived from its last signed inspection date. Nothing
+  to set up; a unit joins the list when its first sheet is started
+- **Defect Tracking** , DEF items from BIT sheets and flagged checklist
+  items become open defects automatically on save; resolve with a note
+- **Unit File** , everything known about one unit on a single screen
+- **Fleet Dashboard** , read-only roll-up for whoever answers for the
+  fleet: BIT compliance, open-defect aging, overdue PM, monthly
+  throughput by tech. Updates live as other techs' work syncs in, and
+  exports to CSV for the office
+
 ### Workflow tools
 - **Equipment Manager** (PIN-protected), add/edit/delete the master
   equipment list; changes auto-sync to all techs via OneDrive
+- **Parts List** , parts by job, with CSV import/export
 - **Service History** searchable log of every record ever saved
 - **Mileage Tracking** , per-unit mileage entries with auto-logging
   when records are saved
 - **Past Records** , browse saved PDFs by month
 - **Upload Scan**, for techs who'd rather hand-write and photograph;
   The app names + files the picture automatically
+- **In-app updates** , new builds are published to the shared folder and
+  offered on next launch
+- **Restore from backup** (PIN-protected), roll the shared data files
+  back to any of the last 30 daily snapshots
 - **Dark mode** , toggle in toolbar; print output is always white-paper
 
 ### Behind the scenes
@@ -79,6 +98,14 @@ This app replaces it with a single-screen, scrollable form that:
   pick up where you left off
 - Atomic JSON writes (`tmp` + rename), safe against crashes mid-save,
   important for OneDrive-synced files
+- **Per-machine shards**, each PC writes only its own data files, so two
+  techs saving at the same moment can't clobber each other through
+  OneDrive (see Architecture below)
+- **Record identity**, every write is stamped in the main process with
+  the Windows account and machine that produced it — not typed, not
+  forgeable from the form
+- Daily backups of every shared file, 30 snapshots kept, restorable
+  from inside the app
 - HiDPI signature canvas, crisp on Retina / 4K displays
 - Content-Security-Policy enforced, no remote network calls, no telemetry
 - Sandbox + context-isolation enabled for the renderer
@@ -107,14 +134,19 @@ This app replaces it with a single-screen, scrollable form that:
 └────────────────────────────────────────────────────────┘
                          │
                          ▼
-        ┌──────────────────────────────────┐
-        │  OneDrive-synced shared folder   │
-        │   • PDFs in YYYY-MM subfolders   │
-        │   • sf-equipment.json (shared DB) │
-        │   • sf-history.json              │
-        │   • sf-mileage.json              │
-        │   • sf-bit.json (CHP 108 logs)   │
-        └──────────────────────────────────┘
+        ┌──────────────────────────────────────────────┐
+        │  OneDrive-synced shared folder               │
+        │   • PDFs in YYYY-MM subfolders               │
+        │   • sf-equipment.json      (whole-file)      │
+        │   • sf-parts.json          (whole-file)      │
+        │   • sf-history.pc-<PC>.json   ┐              │
+        │   • sf-mileage.pc-<PC>.json   │ one file     │
+        │   • sf-defects.pc-<PC>.json   │ per PC,      │
+        │   • sf-trackers.pc-<PC>.json  │ merged       │
+        │   • sf-bit.pc-<PC>.json       ┘ on read      │
+        │   • backups/YYYY-MM-DD/                      │
+        │   • installers/ + app-version.json           │
+        └──────────────────────────────────────────────┘
                          │
                          ▼
                 Other techs/office
@@ -131,8 +163,19 @@ This app replaces it with a single-screen, scrollable form that:
 - **Shared JSON files instead of a database**: equipment list, history,
   and mileage live as JSON in the same SharePoint folder. Multi-user
   reads work freely; writes use atomic tmp-rename.
+- **One file per machine, merged on read**: OneDrive syncs whole files,
+  it doesn't merge them, so any read-modify-write of a shared file loses
+  records when two techs save inside the same sync window. Each PC now
+  writes only `sf-<store>.pc-<PC>.json`; reads merge every shard plus the
+  pre-1.5 single files. Two PCs never write the same path, so there is
+  nothing for OneDrive to reconcile. Edits and deletes of id-keyed
+  entries resolve per entry by timestamp (newest wins, tombstones for
+  deletes) rather than per file. No migration — legacy files are read
+  forever and never rewritten.
 - **PIN gate in main process**: PIN check happens in `main.js`, not
-  in the renderer, so the value isn't visible in DevTools.
+  in the renderer. The PIN is stored as a salted scrypt hash and never
+  crosses the context bridge, so it isn't readable from DevTools or from
+  the config file on disk.
 - **No bundler**: a single inline `<script>` keeps the app trivial to
   debug and reason about. The whole renderer is one file.
 
@@ -146,6 +189,11 @@ service-record-app/
 ├── preload.js                    # contextBridge (renderer ↔ main API)
 ├── index.html                    # The whole renderer (UI + JS)
 ├── package.json
+├── RUNBOOK.md                    # Operations: deploy, update, restore, triage
+├── test/
+│   ├── static-checks.js          # Syntax + IPC wiring (~1s, no Electron)
+│   └── smoke.js                  # Boots the real renderer headless
+├── .github/workflows/ci.yml      # Runs both on push + PR
 ├── assets/
 │   ├── icon.png                  # Company logo (header + app icon)
 │   └── icon.ico                  # Windows shortcut icon
@@ -174,6 +222,22 @@ npm start
 Requires Node.js 18+ and npm. The app will launch with the SharePoint
 folder unconfigured , click the **📁 SharePoint** button in the toolbar
 to point it at any folder you'd like saved records to land in.
+
+### Run the tests
+
+```bash
+node test/static-checks.js     # syntax + IPC wiring, ~1s, no Electron needed
+npx electron test/smoke.js     # boots the real renderer headless, ~15s
+```
+
+Run `static-checks.js` before every commit — a syntax error in the inline
+renderer script kills the app silently, and this catches it in about a
+second. Both run in CI on every push and pull request.
+
+### Operating it
+
+Deploying to a tech, publishing an update, restoring data, rotating the
+PIN, and triaging a support call are all in **[RUNBOOK.md](RUNBOOK.md)**.
 
 ### Build a Windows installer
 
@@ -204,12 +268,19 @@ On first run, the app stores its config at:
 | Key | Purpose | Default |
 |---|---|---|
 | `sharepointPath` | Local folder where PDFs and shared JSONs live | `""` (prompted on save) |
-| `adminPin` | PIN required to unlock the Equipment Manager | `0000` (placeholder) |
+| `adminPinHash` | Salted scrypt hash of the PIN that unlocks Equipment Manager and Restore | hash of `0000` (placeholder) |
 
-**You must override the default `adminPin`** before deploying to
-techs. Either edit `sf-service-record.json` in `%APPDATA%\sf-service-record\`
-to set your own PIN, or fork this repo and change `DEFAULT_PIN` in
-`main.js`. The committed value (`0000`) is a placeholder.
+**You must change the default PIN** before deploying to techs. Open
+Equipment Manager → **🔑 Change PIN**. The app shows a red warning on that
+screen for as long as the default is still in place.
+
+The PIN is stored hashed, so it can't be set or recovered by editing the
+config file. If it's forgotten, delete the `adminPinHash` key from
+`sf-service-record.json` in `%APPDATA%\sf-service-record\` and restart —
+it falls back to `DEFAULT_PIN` in `main.js`. The PIN is per PC, not shared.
+
+Pre-1.5 configs that stored a plaintext `adminPin` are migrated to a hash
+automatically on first launch, and the plaintext value is removed.
 
 ---
 
@@ -221,16 +292,25 @@ to set your own PIN, or fork this repo and change `DEFAULT_PIN` in
 - All file paths from the renderer are validated in main before being
   passed to `shell.openPath`.
 - Renderer runs sandboxed with context isolation. No direct Node access.
-- Default Admin PIN is hardcoded, see Configuration above. Could you change it
-before any production deployment
+- Admin PIN is stored as a salted scrypt hash and compared in constant time.
+  It is never returned over the context bridge, so DevTools can't read it.
+- Destructive admin actions (restore from backup) re-verify the PIN in the
+  main process. The renderer's PIN gate is convenience, not the boundary.
+- Every write to shared data is stamped in main with the Windows account and
+  machine that produced it. A renderer that supplies its own `savedBy` is
+  overwritten.
+- Backup snapshot names are validated against `YYYY-MM-DD` before any path is
+  built from them, so a restore can't be pointed outside the backups folder.
+- **The default PIN is still `0000` in a fresh install** — change it in
+  Equipment Manager before rolling out. See Configuration above.
 
 ---
 
 ## Tech stack
 
 - **Electron 28** , desktop runtime
-- **Vanilla JavaScript** , no framework, no bundler, ~480 lines of JS
-  in the renderer
+- **Vanilla JavaScript** , no framework, no bundler; the renderer is one
+  file (`index.html`) with all UI and JS inline
 - **Native HTML5 forms + CSS** , no UI library
 - **Native Windows Script Host (VBScript)**, for the install-side
   shortcut creator (no PowerShell execution-policy headaches)

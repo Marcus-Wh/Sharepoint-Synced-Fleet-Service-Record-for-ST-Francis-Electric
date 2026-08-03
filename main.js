@@ -1,9 +1,10 @@
 'use strict';
 const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
 const { spawn } = require('child_process');
-const path = require('path');
-const fs   = require('fs');
-const os   = require('os');
+const path   = require('path');
+const fs     = require('fs');
+const os     = require('os');
+const crypto = require('crypto');
 
 let win;
 const CONFIG_PATH = path.join(app.getPath('userData'), 'sf-service-record.json');
@@ -55,6 +56,34 @@ const ok  = (extra) => Object.assign({ ok: true }, extra || {});
 const err = (e)     => ({ ok: false, error: e && e.message ? e.message : String(e || 'unknown error') });
 const cancelled = () => ({ ok: false, cancelled: true });
 
+// ── Record identity ──────────────────────────────────────────────────────────
+// Every shared-data write is stamped here in main, never in the renderer, so
+// the value can't be typed, blanked, or forged from the form. The existing
+// technician / reportedBy fields are what a tech chose to write down; this is
+// which Windows account on which machine actually produced the record. That
+// distinction is what makes the log defensible in a CHP terminal audit or a
+// dispute over who signed off on a repair.
+const IDENTITY = (() => {
+  let user = '', pc = '';
+  try { user = String(os.userInfo().username || '').trim(); } catch (_) {}
+  try { pc   = String(os.hostname() || '').trim(); } catch (_) {}
+  return { savedBy: user || 'unknown', savedPc: pc || 'unknown' };
+})();
+// Last-writer stamp. Returns a copy — the caller's object is never mutated.
+function stampSave(obj) {
+  if (!obj || typeof obj !== 'object') return obj;
+  return Object.assign({}, obj, IDENTITY, { savedAt: new Date().toISOString() });
+}
+// For entries that get edited after creation (defects, trackers): keep the
+// original author alongside the last writer, so resolving a defect doesn't
+// erase who reported it.
+function stampUpsert(entry, prev) {
+  const e = stampSave(entry);
+  e.createdBy = (prev && prev.createdBy) || e.savedBy;
+  e.createdAt = (prev && prev.createdAt) || e.savedAt;
+  return e;
+}
+
 // ── Atomic JSON I/O ──────────────────────────────────────────────────────────
 // Writes to <file>.tmp then renames over the target. Prevents corrupted
 // JSON if the process is killed mid-write (important on OneDrive).
@@ -81,6 +110,27 @@ function writeJSONSafe(p, data) {
   }
 }
 
+// ── Admin PIN hashing ────────────────────────────────────────────────────────
+// The PIN used to sit in plaintext in %APPDATA%\sf-service-record.json, where
+// any tech could open it in Notepad — and get-config handed it to the renderer,
+// where DevTools showed it. Now only a salted scrypt hash is stored, and the
+// hash never crosses the context bridge. A 4-digit PIN is still guessable by
+// brute force; this closes the "just read it off disk" path, which is the one
+// that actually happens in a shop.
+function hashPin(pin, saltHex) {
+  const salt = saltHex || crypto.randomBytes(16).toString('hex');
+  return 'scrypt$' + salt + '$' + crypto.scryptSync(String(pin), salt, 32).toString('hex');
+}
+function pinMatches(pin, stored) {
+  try {
+    const parts = String(stored || '').split('$');
+    if (parts.length !== 3 || parts[0] !== 'scrypt') return false;
+    const a = Buffer.from(hashPin(pin, parts[1]).split('$')[2], 'hex');
+    const b = Buffer.from(parts[2], 'hex');
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  } catch (e) { logError('pinMatches', e); return false; }
+}
+
 // ── Config cache ─────────────────────────────────────────────────────────────
 // Load once per process; invalidate on writes. Saves ~500 disk reads per
 // renderer session (every ipc handler previously re-read the config file).
@@ -88,15 +138,29 @@ let _configCache = null;
 function loadConfig() {
   if (_configCache) return _configCache;
   const loaded = readJSONSafe(CONFIG_PATH) || {};
+  // Pre-1.5 configs stored adminPin in plaintext — hash it on first load and
+  // drop the plaintext field. Nothing for the deployer to do.
+  const hash = loaded.adminPinHash || hashPin(loaded.adminPin || DEFAULT_PIN);
   _configCache = {
     sharepointPath: loaded.sharepointPath || '',
-    adminPin: loaded.adminPin || DEFAULT_PIN
+    adminPinHash: hash,
+    pinIsDefault: pinMatches(DEFAULT_PIN, hash)
   };
+  if (!loaded.adminPinHash) {
+    logInfo('config', 'migrated admin PIN to a salted hash');
+    saveConfig(_configCache);
+  }
   return _configCache;
 }
 function saveConfig(cfg) {
-  _configCache = Object.assign({}, cfg);
-  return writeJSONSafe(CONFIG_PATH, _configCache);
+  // Persist only the real fields — pinIsDefault is derived, never stored.
+  const persisted = {
+    sharepointPath: (cfg.sharepointPath || '').trim(),
+    adminPinHash: cfg.adminPinHash || hashPin(DEFAULT_PIN)
+  };
+  const wrote = writeJSONSafe(CONFIG_PATH, persisted);
+  _configCache = Object.assign({}, persisted, { pinIsDefault: pinMatches(DEFAULT_PIN, persisted.adminPinHash) });
+  return wrote;
 }
 
 // ── SharePoint-aware paths ───────────────────────────────────────────────────
@@ -109,6 +173,139 @@ function equipmentFilePath() {
   const cfg = loadConfig();
   const p = (cfg.sharepointPath || '').trim();
   return p ? path.join(p, 'sf-equipment.json') : EQUIP_PATH;
+}
+
+// ── Sharded shared stores ────────────────────────────────────────────────────
+// The shared JSONs live in a OneDrive-synced folder, and OneDrive syncs whole
+// files — it does not merge them. Any read-modify-write of one shared file
+// means two techs saving inside the same sync window either produce a
+// "-DESKTOP-XYZ" conflict copy or silently drop one of the two records. The
+// records that go missing are exactly the ones nobody notices are gone.
+//
+// So each machine only ever writes its OWN file — sf-history.<machine>.json —
+// and reads merge every shard plus the pre-1.5 single file. Two machines never
+// write the same path, so OneDrive has nothing to reconcile. Edits and deletes
+// of id-keyed entries resolve per entry by savedAt (newest wins, tombstones
+// for deletes) rather than per file.
+//
+// The legacy sf-<name>.json files are read forever and never written again, so
+// there is no migration step and an older client on the share keeps working —
+// it just can't see the newer clients' shards. Equipment and parts stay
+// unsharded: both are whole-list editors behind deliberate user action rather
+// than per-record writes, and equipment is PIN-gated and rarely touched.
+const MACHINE = String(IDENTITY.savedPc).replace(/[^A-Za-z0-9_-]/g, '') || 'unknown';
+
+// The "pc-" marker is load-bearing: the shared folder already accumulates
+// hand-made files like sf-parts.backup-before-merge.json, and without it a
+// well-meaning "sf-history.backup-2026.json" would be merged in as if it were
+// another machine, silently duplicating every record in it.
+function shardPath(name)  { return path.join(sharepointBase(), 'sf-' + name + '.pc-' + MACHINE + '.json'); }
+function legacyPath(name) { return path.join(sharepointBase(), 'sf-' + name + '.json'); }
+function shardFiles(name) {
+  // Requires the pc- segment, so neither the legacy sf-<name>.json nor a
+  // hand-made backup copy is ever mistaken for a shard.
+  const re = new RegExp('^sf-' + name + '\\.pc-[A-Za-z0-9_-]+\\.json$', 'i');
+  try { return fs.readdirSync(sharepointBase()).filter(f => re.test(f)).map(f => path.join(sharepointBase(), f)); }
+  catch (_) { return []; }
+}
+// Legacy first so that when timestamps tie (pre-1.5 entries have no savedAt)
+// the shard copy is the one that wins.
+function eachStore(name, fn) {
+  fn(readJSONSafe(legacyPath(name)));
+  shardFiles(name).forEach(p => fn(readJSONSafe(p)));
+}
+const byDateThenSaved = (a, b) =>
+  String(a && a.date || '').localeCompare(String(b && b.date || '')) ||
+  String(a && a.savedAt || '').localeCompare(String(b && b.savedAt || ''));
+
+// Append-only array store (history). Shards are disjoint, so a plain
+// concatenation is safe; sort so the renderer's "newest last" assumption holds
+// once two machines' entries are interleaved.
+function readShardedArray(name) {
+  const out = [];
+  eachStore(name, data => { if (Array.isArray(data)) out.push(...data); });
+  return out;
+}
+function appendShard(name, entry) {
+  const p = shardPath(name);
+  const arr = readJSONSafe(p) || [];
+  const stamped = stampSave(entry);
+  arr.push(stamped);
+  return writeJSONSafe(p, arr) ? stamped : null;
+}
+
+// Id-keyed array store (defects, trackers) — newest savedAt wins per entry
+function mergeById(list) {
+  const best = new Map();
+  list.forEach(e => {
+    if (!e || !e.id) return;
+    const prev = best.get(e.id);
+    if (!prev || String(e.savedAt || '') >= String(prev.savedAt || '')) best.set(e.id, e);
+  });
+  return [...best.values()].filter(e => !e.deleted);
+}
+function readShardedById(name) { return mergeById(readShardedArray(name)); }
+function upsertShard(name, entry) {
+  const p = shardPath(name);
+  const arr = readJSONSafe(p) || [];
+  const i = arr.findIndex(x => x && x.id === entry.id);
+  // The entry may have been created on another machine, so when it isn't in
+  // our own shard yet, look it up in the merged view to keep its author.
+  const prev = i >= 0 ? arr[i] : readShardedById(name).find(x => x.id === entry.id);
+  const stamped = stampUpsert(entry, prev);
+  if (i >= 0) arr[i] = stamped; else arr.push(stamped);
+  return writeJSONSafe(p, arr);
+}
+function deleteShard(name, id) {
+  const p = shardPath(name);
+  const arr = readJSONSafe(p) || [];
+  const i = arr.findIndex(x => x && x.id === id);
+  // Tombstone rather than removal: the entry may live in another machine's
+  // shard or in the legacy file, neither of which we are allowed to write.
+  const tomb = stampSave({ id, deleted: true });
+  if (i >= 0) arr[i] = tomb; else arr.push(tomb);
+  return writeJSONSafe(p, arr);
+}
+
+// Map-of-arrays store (mileage), keyed by unit code
+function readShardedMap(name) {
+  const out = {};
+  eachStore(name, data => {
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return;
+    Object.keys(data).forEach(k => {
+      if (!Array.isArray(data[k])) return;
+      (out[k] = out[k] || []).push(...data[k]);
+    });
+  });
+  Object.keys(out).forEach(k => out[k].sort(byDateThenSaved));
+  return out;
+}
+function appendShardMap(name, code, entry) {
+  const p = shardPath(name);
+  const db = readJSONSafe(p) || {};
+  (db[code] = db[code] || []).push(stampSave(entry));
+  return writeJSONSafe(p, db);
+}
+
+// Keyed-record store (BIT year-logs) — newest savedAt wins per key
+function readShardedKeyed(name) {
+  const out = {};
+  eachStore(name, data => {
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return;
+    Object.keys(data).forEach(k => {
+      const v = data[k];
+      if (!v || typeof v !== 'object') return;
+      const prev = out[k];
+      if (!prev || String(v.savedAt || '') >= String(prev.savedAt || '')) out[k] = v;
+    });
+  });
+  return out;
+}
+function saveShardedKeyed(name, key, record) {
+  const p = shardPath(name);
+  const db = readJSONSafe(p) || {};
+  db[key] = stampSave(record);
+  return writeJSONSafe(p, db);
 }
 
 function loadEquipment() {
@@ -230,31 +427,76 @@ function backupSharedJSON() {
   } catch (e) { logError('backupSharedJSON', e); }
 }
 
+// ── Live updates ─────────────────────────────────────────────────────────────
+// The management dashboard has to reflect what the rest of the shop is doing,
+// and OneDrive delivers other techs' work as plain file writes into the shared
+// folder. Watch it and nudge the renderer when a shared store changes.
+// Debounced hard: one OneDrive sync fires several events per file, and this
+// machine's own writes land here too.
+let _watcher = null;
+let _watchTimer = null;
+function stopSharedWatch() {
+  if (_watchTimer) { clearTimeout(_watchTimer); _watchTimer = null; }
+  if (_watcher) { try { _watcher.close(); } catch (_) {} _watcher = null; }
+}
+function startSharedWatch() {
+  stopSharedWatch();
+  const root = sharepointBase();
+  try {
+    _watcher = fs.watch(root, { persistent: false }, (_evt, filename) => {
+      // .tmp files from writeJSONSafe don't match, so we only fire once the
+      // rename has landed and the file is actually readable.
+      if (!filename || !/^sf-.*\.json$/i.test(String(filename))) return;
+      if (_watchTimer) clearTimeout(_watchTimer);
+      _watchTimer = setTimeout(() => {
+        _watchTimer = null;
+        if (win && !win.isDestroyed()) win.webContents.send('shared-data-changed');
+      }, 1200);
+    });
+    _watcher.on('error', e => logError('shared watch', e));
+    logInfo('watch', 'watching ' + root);
+  } catch (e) { logError('startSharedWatch', e); }
+}
+
 app.whenReady().then(() => {
   logInfo('startup', 'v' + currentVersion());
   createWindow();
   setTimeout(backupSharedJSON, 3000);
+  setTimeout(startSharedWatch, 3500);
 });
+app.on('before-quit', stopSharedWatch);
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 
 // ── IPC: config ──────────────────────────────────────────────────────────────
-ipcMain.handle('get-config', () => loadConfig());
+// Deliberately omits adminPinHash — the renderer has no use for it, and
+// anything returned here is readable in DevTools.
+ipcMain.handle('get-config', () => {
+  const cfg = loadConfig();
+  return { sharepointPath: cfg.sharepointPath, pinIsDefault: cfg.pinIsDefault };
+});
 
 // ── IPC: equipment DB ────────────────────────────────────────────────────────
 ipcMain.handle('get-equipment',  ()           => loadEquipment());
 ipcMain.handle('save-equipment', (_evt, list) => {
   if (!Array.isArray(list)) return err('save-equipment: payload must be an array');
-  return saveEquipment(list) ? ok() : err('failed to write equipment file');
+  if (!saveEquipment(list)) return err('failed to write equipment file');
+  // The equipment DB is a bare array, so there's nowhere to stamp without
+  // changing its shape — log who changed it instead. This is the PIN-gated
+  // master list; knowing who edited it matters more than most writes here.
+  logInfo('equipment', list.length + ' units saved by ' + IDENTITY.savedBy + ' on ' + IDENTITY.savedPc);
+  return ok();
 });
 
 // ── IPC: service history ─────────────────────────────────────────────────────
-ipcMain.handle('get-history', () => readJSONSafe(path.join(sharepointBase(), 'sf-history.json')) || []);
+ipcMain.handle('get-history', () => readShardedArray('history').sort(byDateThenSaved));
 ipcMain.handle('append-history', (_evt, entry) => {
   if (!entry || typeof entry !== 'object') return err('append-history: invalid entry');
-  const p = path.join(sharepointBase(), 'sf-history.json');
-  const arr = readJSONSafe(p) || [];
-  arr.push(entry);
-  return writeJSONSafe(p, arr) ? ok() : err('failed to write history file');
+  const stamped = appendShard('history', entry);
+  if (!stamped) return err('failed to write history file');
+  // Independent audit trail: if the shared JSON is ever clobbered by a sync
+  // conflict, the local log still shows what this machine wrote and when.
+  logInfo('history', (stamped.equipment || '?') + ' ' + (stamped.date || '') + ' by ' + stamped.savedBy);
+  return ok();
 });
 
 // ── IPC: BIT inspections (CHP 108) ───────────────────────────────────────────
@@ -263,66 +505,46 @@ ipcMain.handle('append-history', (_evt, entry) => {
 // where each 90-day inspection fills the next column on the same sheet).
 // save-bit re-reads the file and sets only the given key, so two machines
 // editing different units through OneDrive don't clobber each other.
-ipcMain.handle('get-bit', () => readJSONSafe(path.join(sharepointBase(), 'sf-bit.json')) || {});
+ipcMain.handle('get-bit', () => readShardedKeyed('bit'));
 ipcMain.handle('save-bit', (_evt, payload) => {
   if (!payload || typeof payload.key !== 'string' || !payload.key ||
       !payload.record || typeof payload.record !== 'object') {
     return err('save-bit: invalid payload');
   }
-  const p = path.join(sharepointBase(), 'sf-bit.json');
-  const db = readJSONSafe(p) || {};
-  db[payload.key] = payload.record;
-  return writeJSONSafe(p, db) ? ok() : err('failed to write BIT file');
+  // Not logged — BIT autosaves on an 800ms debounce and would flood main.log.
+  return saveShardedKeyed('bit', payload.key, payload.record) ? ok() : err('failed to write BIT file');
 });
-
-// ── Shared array-store helper ────────────────────────────────────────────────
-// Read-modify-write on one entry keyed by id, so two machines editing
-// different entries through OneDrive don't clobber each other (same idea
-// as save-bit / append-history).
-function upsertById(file, entry) {
-  const p = path.join(sharepointBase(), file);
-  const arr = readJSONSafe(p) || [];
-  const i = arr.findIndex(x => x && x.id === entry.id);
-  if (i >= 0) arr[i] = entry; else arr.push(entry);
-  return writeJSONSafe(p, arr) ? ok() : err('failed to write ' + file);
-}
 
 // ── IPC: maintenance trackers ────────────────────────────────────────────────
 // sf-trackers.json is an array of fully custom per-unit reminders:
 //   { id, unit, name, intervalDays, intervalMiles, lastDate, lastMiles, notes }
 // Due status is computed in the renderer from today's date + latest mileage.
-ipcMain.handle('get-trackers', () => readJSONSafe(path.join(sharepointBase(), 'sf-trackers.json')) || []);
+ipcMain.handle('get-trackers', () => readShardedById('trackers'));
 ipcMain.handle('upsert-tracker', (_evt, entry) => {
   if (!entry || typeof entry !== 'object' || !entry.id) return err('upsert-tracker: invalid entry');
-  return upsertById('sf-trackers.json', entry);
+  return upsertShard('trackers', entry) ? ok() : err('failed to write trackers file');
 });
 ipcMain.handle('delete-tracker', (_evt, id) => {
   if (!id) return err('delete-tracker: missing id');
-  const p = path.join(sharepointBase(), 'sf-trackers.json');
-  const arr = (readJSONSafe(p) || []).filter(x => x && x.id !== id);
-  return writeJSONSafe(p, arr) ? ok() : err('failed to write trackers file');
+  return deleteShard('trackers', id) ? ok() : err('failed to write trackers file');
 });
 
 // ── IPC: defect tracking ─────────────────────────────────────────────────────
 // sf-defects.json is an array:
 //   { id, unit, date, source ('BIT'|'Service'|'Manual'), item, desc,
 //     reportedBy, status ('open'|'resolved'), resolvedDate, resolvedBy, resolution }
-ipcMain.handle('get-defects', () => readJSONSafe(path.join(sharepointBase(), 'sf-defects.json')) || []);
+ipcMain.handle('get-defects', () => readShardedById('defects'));
 ipcMain.handle('upsert-defect', (_evt, entry) => {
   if (!entry || typeof entry !== 'object' || !entry.id) return err('upsert-defect: invalid entry');
-  return upsertById('sf-defects.json', entry);
+  return upsertShard('defects', entry) ? ok() : err('failed to write defects file');
 });
 
 // ── IPC: mileage tracking ────────────────────────────────────────────────────
-ipcMain.handle('get-mileage', () => readJSONSafe(path.join(sharepointBase(), 'sf-mileage.json')) || {});
+ipcMain.handle('get-mileage', () => readShardedMap('mileage'));
 ipcMain.handle('append-mileage', (_evt, payload) => {
   if (!payload || !payload.code || !payload.entry) return err('append-mileage: invalid payload');
-  const p = path.join(sharepointBase(), 'sf-mileage.json');
-  const db = readJSONSafe(p) || {};
-  const code = String(payload.code);
-  if (!db[code]) db[code] = [];
-  db[code].push(payload.entry);
-  return writeJSONSafe(p, db) ? ok() : err('failed to write mileage file');
+  return appendShardMap('mileage', String(payload.code), payload.entry)
+    ? ok() : err('failed to write mileage file');
 });
 
 // ── IPC: parts list ──────────────────────────────────────────────────────────
@@ -384,15 +606,68 @@ ipcMain.handle('open-external', (_evt, url) => {
 
 // ── IPC: admin PIN ───────────────────────────────────────────────────────────
 // verify-pin is a yes/no question, not an operation — keep the boolean shape.
-ipcMain.handle('verify-pin', (_evt, pin) => {
-  const cfg = loadConfig();
-  return String(pin) === String(cfg.adminPin || DEFAULT_PIN);
-});
+ipcMain.handle('verify-pin', (_evt, pin) => pinMatches(pin, loadConfig().adminPinHash));
 ipcMain.handle('set-pin', (_evt, pin) => {
   if (typeof pin !== 'string' || !pin.trim()) return err('set-pin: PIN cannot be empty');
-  const cfg = loadConfig();
-  cfg.adminPin = pin.trim();
-  return saveConfig(cfg) ? ok() : err('failed to save config');
+  const next = Object.assign({}, loadConfig(), { adminPinHash: hashPin(pin.trim()) });
+  if (!saveConfig(next)) return err('failed to save config');
+  logInfo('config', 'admin PIN changed by ' + IDENTITY.savedBy);
+  return ok();
+});
+
+// ── IPC: restore from a daily backup ─────────────────────────────────────────
+// backupSharedJSON has been snapshotting the shared JSONs every day, but until
+// now recovering one meant talking someone through copying files in Explorer.
+// Both handlers re-verify the PIN in main: the renderer gate is a UX
+// convenience, not the security boundary.
+const STAMP_RE = /^\d{4}-\d{2}-\d{2}$/;
+ipcMain.handle('list-backups', (_evt, pin) => {
+  if (!pinMatches(pin, loadConfig().adminPinHash)) return err('Incorrect PIN');
+  try {
+    const bakRoot = path.join(sharepointBase(), 'backups');
+    if (!fs.existsSync(bakRoot)) return ok({ snapshots: [] });
+    const snapshots = fs.readdirSync(bakRoot)
+      .filter(d => STAMP_RE.test(d))
+      .sort().reverse()
+      .map(stamp => {
+        let files = [];
+        try { files = fs.readdirSync(path.join(bakRoot, stamp)).filter(f => /^sf-.*\.json$/i.test(f)); }
+        catch (_) {}
+        return { stamp, count: files.length, files };
+      });
+    return ok({ snapshots });
+  } catch (e) { logError('list-backups', e); return err(e); }
+});
+ipcMain.handle('restore-backup', (_evt, payload) => {
+  const stamp = payload && payload.stamp;
+  if (!pinMatches(payload && payload.pin, loadConfig().adminPinHash)) return err('Incorrect PIN');
+  if (!STAMP_RE.test(String(stamp || ''))) return err('restore-backup: invalid snapshot');
+  try {
+    const root = sharepointBase();
+    const src = path.join(root, 'backups', stamp);
+    if (!fs.existsSync(src)) return err('That snapshot no longer exists');
+    const files = fs.readdirSync(src).filter(f => /^sf-.*\.json$/i.test(f));
+    if (!files.length) return err('That snapshot has no data files in it');
+
+    // Snapshot what's there now first — a restore is itself a destructive act,
+    // and "we restored the wrong day" needs to be recoverable too.
+    const safety = path.join(root, 'backups', 'pre-restore-' + new Date().toISOString().replace(/[:.]/g, '-'));
+    fs.mkdirSync(safety, { recursive: true });
+    fs.readdirSync(root).filter(f => /^sf-.*\.json$/i.test(f)).forEach(f => {
+      try { fs.copyFileSync(path.join(root, f), path.join(safety, f)); }
+      catch (e) { logError('restore safety copy ' + f, e); }
+    });
+
+    let restored = 0;
+    files.forEach(f => {
+      try { fs.copyFileSync(path.join(src, f), path.join(root, f)); restored++; }
+      catch (e) { logError('restore copy ' + f, e); }
+    });
+    logInfo('restore-backup', stamp + ' — ' + restored + '/' + files.length +
+      ' files by ' + IDENTITY.savedBy + ' (safety copy: ' + path.basename(safety) + ')');
+    if (restored !== files.length) return err('Restored ' + restored + ' of ' + files.length + ' files — check the log');
+    return ok({ restored, safety: path.basename(safety) });
+  } catch (e) { logError('restore-backup', e); return err(e); }
 });
 
 // ── Auto-update ──────────────────────────────────────────────────────────────
@@ -488,6 +763,7 @@ ipcMain.handle('pick-sharepoint-folder', async () => {
     cfg.sharepointPath = result.filePaths[0];
     if (!saveConfig(cfg)) return err('failed to save config');
     logInfo('pick-sharepoint-folder', result.filePaths[0]);
+    startSharedWatch();  // follow the new folder
     return ok({ path: result.filePaths[0] });
   } catch (e) { logError('pick-sharepoint-folder', e); return err(e); }
 });
