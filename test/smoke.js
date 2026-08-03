@@ -141,6 +141,23 @@ app.whenReady().then(async () => {
       assert('dashboard groups throughput by technician', ds.byTech['Dana'] === 2);
       assert('dashboard falls back to the saved-by account when unsigned', ds.byTech['jsmith'] === 1);
 
+      // The dashboard is a PIN-gated tab, not a modal. With no preload in the
+      // smoke harness requirePin short-circuits to granted, so this exercises
+      // the tab wiring; the gate itself is covered by the admin integration run.
+      assert('dashboard tab starts locked and hidden',
+        dashUnlocked === false && document.getElementById('dash-wrap').hidden === true);
+      openDashboardTab();
+      assert('unlocking switches to the dashboard tab',
+        activeTab === 'dash' && document.getElementById('dash-wrap').hidden === false);
+      assert('the other tabs are hidden while on the dashboard',
+        document.getElementById('sr-wrap').hidden === true &&
+        document.getElementById('bit-wrap').hidden === true);
+      assert('the dashboard tab is marked active',
+        document.getElementById('tab-dash').classList.contains('active') &&
+        !document.getElementById('tab-sr').classList.contains('active'));
+      assert('the padlock drops once unlocked',
+        !/128274|\u{1F512}/u.test(document.getElementById('tab-dash').innerHTML));
+
       renderDashboard();
       const dash = document.getElementById('dash-content').innerHTML;
       assert('dashboard renders BIT compliance rows', /88801/.test(dash) && /OVERDUE/.test(dash));
@@ -151,6 +168,7 @@ app.whenReady().then(async () => {
       assert('live indicator is stamped', /Live/.test(document.getElementById('dash-live').innerHTML));
 
       bitDB = {};
+      showTab('bit');   // back off the dashboard before the print check
 
       // ── Prepare BIT print view for the page-count check ──
       document.getElementById('bit-mil-0').value = '123456';

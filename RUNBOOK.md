@@ -126,8 +126,12 @@ folder into `<shared>`, overwriting.
 
 ## 6. The admin PIN
 
-Gates the Equipment Manager and Restore. Stored as a salted scrypt hash in each
-PC's config file — **it cannot be read or hand-edited any more.**
+Gates the Equipment Manager, the Fleet Dashboard tab, and Restore. Stored as a
+salted scrypt hash in each PC's config file — **it cannot be read or hand-edited
+any more.**
+
+The Dashboard unlock lasts until the app is closed; Equipment Manager and
+Restore re-prompt every time.
 
 - **To change it:** Equipment Manager → 🔑 **Change PIN**.
 - **If it's forgotten:** delete `adminPinHash` from

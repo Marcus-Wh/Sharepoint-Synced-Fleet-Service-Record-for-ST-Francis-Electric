@@ -238,6 +238,9 @@
   .dash-bar-val { width:34px; text-align:right; font-weight:700; flex:none; }
   .dash-live { font-size:11px; color:var(--meta-color); }
   .dash-live b { color:#2e7d32; }
+  .dash-head { display:flex; justify-content:space-between; align-items:flex-start; gap:16px; padding:18px 22px 12px; border-bottom:1px solid var(--rule); margin-bottom:18px; }
+  .dash-title { font-family:'Barlow Condensed',sans-serif; font-size:22px; font-weight:700; letter-spacing:1.5px; text-transform:uppercase; line-height:1.1; }
+  #dash-wrap .page { padding:0 22px 26px; }
 
   /* ── Action buttons ── */
   .action-btn { font-family:'Barlow Condensed',sans-serif; font-size:11px; font-weight:700; letter-spacing:.5px; padding:3px 9px; border:1px solid var(--rule); border-radius:2px; background:var(--page-bg); color:var(--ink); cursor:pointer; white-space:nowrap; }
@@ -357,6 +360,9 @@
        Sized so the full truck grid + signatures fit ONE landscape page;
        the Service/Repair Report flows below and onto page 2 if it's long. */
     .form-tabs, .bit-controls { display:none !important; }
+    /* The dashboard is a screen view; the print pipeline is tuned for the
+       service record and the one-page CHP 108. Export CSV instead. */
+    #dash-wrap { display:none !important; }
     .bit-page { max-width:100%; }
     .bit-header { padding:4px 12px; }
     .bit-agency { font-size:7px; line-height:1.3; }
@@ -409,7 +415,7 @@
       <button class="tb-menu-item" onclick="closeFleetMenu();openTrackers()">&#128276; Trackers<span class="tb-badge" id="trk-badge" hidden></span></button>
       <button class="tb-menu-item" onclick="closeFleetMenu();openDefects()">&#9888;&#65039; Defects<span class="tb-badge" id="def-badge" hidden></span></button>
       <button class="tb-menu-item" onclick="closeFleetMenu();openUnitFile()">&#128666; Unit File</button>
-      <button class="tb-menu-item" onclick="closeFleetMenu();openDashboard()">&#128202; Dashboard</button>
+      <button class="tb-menu-item" onclick="closeFleetMenu();openDashboardTab()">&#128274; Dashboard</button>
     </div>
   </div>
   <button class="tb-btn" onclick="uploadScan()" title="Upload a phone photo or scan of a paper service record">&#128247; Upload</button>
@@ -618,20 +624,6 @@
   </div>
 </div>
 
-<!-- Management dashboard modal -->
-<div class="modal-overlay" id="dashboard-modal" hidden>
-  <div class="modal-panel" style="width:1000px">
-    <div class="modal-header">
-      <span class="modal-title">&#128202; Fleet Dashboard</span>
-      <span class="dash-live" id="dash-live"></span>
-      <button class="tb-btn" onclick="exportDashboardCSV()" title="Export this summary for the office">&#128228; Export CSV</button>
-      <button class="modal-close" onclick="closeModal('dashboard-modal')">&times;</button>
-    </div>
-    <div class="modal-body">
-      <div id="dash-content"><div class="empty-state">Loading&hellip;</div></div>
-    </div>
-  </div>
-</div>
 
 <!-- Restore from backup modal -->
 <div class="modal-overlay" id="restore-modal" hidden>
@@ -759,6 +751,7 @@
 <div class="form-tabs">
   <button class="form-tab active" id="tab-sr" onclick="showTab('sr')">Service Record</button>
   <button class="form-tab" id="tab-bit" onclick="showTab('bit')">BIT Inspection &mdash; CHP 108</button>
+  <button class="form-tab" id="tab-dash" onclick="openDashboardTab()" title="Admin PIN required">&#128274; Fleet Dashboard</button>
 </div>
 
 <div class="page-wrap" id="sr-wrap"><div class="page">
@@ -965,6 +958,21 @@
 
 </div></div>
 
+<!-- Fleet Dashboard tab — gated by the admin PIN, read-only, no form fields -->
+<div class="page-wrap" id="dash-wrap" hidden><div class="page">
+  <div class="dash-head">
+    <div>
+      <div class="dash-title">Fleet Dashboard</div>
+      <div class="dash-live" id="dash-live"></div>
+    </div>
+    <div style="display:flex;gap:8px">
+      <button type="button" class="action-btn" onclick="refreshDashboard()">&#8635; Refresh</button>
+      <button type="button" class="action-btn" onclick="exportDashboardCSV()" title="Export this summary for the office">&#128228; Export CSV</button>
+    </div>
+  </div>
+  <div id="dash-content"><div class="empty-state">Loading&hellip;</div></div>
+</div></div>
+
 <script>
 // ── Static equipment fallback ─────────────────────────────────────────────
 const EQUIPMENT_ASSETS_STATIC = ["1 Placeholder","10003 Dodge Ram 1500","10007 Dodge Ram 1500","10009 Dodge Ram 1500","10011 Dodge Ram 1500","10012 Ford F-150 Pick Up","10014 Dodge Ram 1500","10016 Chevrolet Silverado 2500","10017 GMC P/U","10018 GMC T7500","10019 Dodge Ram 2500","10021 Ford F-150 Pick Up","10023 Ford F-150 Pick Up","10024 Ford F250 Pick Up","10026 Ford F-250 Pick Up","10027 Ford F-150 Pick Up","10028 Ford F-150 Pick Up","10029 Mazda","10030 Ford F-150","10031 Ford F-150","10032 Ford F-150","10033 Ford F-250","10034 Ford F-250","10035 Ford F-250 Pick up","10037 FORD F-150 XLT PICK-UP","10038 FORD F-150 XLT PICK-UP","10039 FORD F-150 XLT PICK-UP","10040 FORD F-150 XLT PICK-UP","10041 FORD F-150 STX PICK-UP","10042 FORD F-150 XLT PICK-UP","10043 FORD EXPLORER Guy S","10044 FORD F-150 PICK-UP","10045 FORD EXPLORER Simon C","10046 FORD F150 PICK UP","10047 FORD F150 PICK-UP","10048 FORD F150 PICK-UP","10049 FORD F250 PICK-UP","10050 FORD F-150 XL PICK-UP","10051 FORD F-150 XLT PICK-UP","10052 FORD F-150 STX PICK-UP","10053 FORD F-150 XL PICK-UP","10054 FORD F-150 XLPICK-UP","10055 FORD F-150 STX PICK-UP","10056 FORD F-250 SD PICK-UP","10057 FORD F-350 PICK-UP","10058 FORD F-250 PICK-UP","10059 FORD F-150 PICK-UP","10060 FORD F-150 PICK-UP","10061 FORD F-150 PICK-UP","10062 FORD F-250 PICK-UP","10063 FORD F-150 PICK UP","10064 FORD F-150 PICK UP","10065 FORD F-150 PICK UP","10066 FORD F-350 PICK-UP Andy Amador","10067 FORD F-150 Lariat 4x4","10068 DODGE RAM 1500","10069 FORD F-150 PICK-UP","10070 FORD F-150 PICK-UP","10071 FORD F-150 PICK-UP","10072 FORD PICK-UP","10073 FORD F-150 PICK UP","10074 FORD F-150 PICK UP","1010 Equipment Example","1101 Ford F-450","1102 Ford F-450","1106 Flatbed Ford","1108 Flatbed Ford","1109 Ford F-450","1110 FORD F-350 Box van","1111 Ford F-250","1112 Dump Truck Ford","1118 Ford F-150","1119 GMC","1120 Ford F-350","1123 Dump Truck Chev","1124 Dump Truck Chev","1125 Dump Truck GMC","1128 Dodge","1129 Ford F-450","1136 GMC","1138 Ford F-250","1140 Ford F-550","1147 Ford F-350","1152 Ford F-450","1155 Chevy","1156 Ford F-150","1160 Flatbed Ford","1162 Ford F-550","1169 Ford F-350","1171 Ford F-250","1176 Ford","1178 Ford F-250","1179 Dodge","1182 Ford F-150","1183 Ford F-150","1307 Forklift Champ","1309 HOT MELT","131 FLATBED TRAILER","1312 Camper RV8918","1316 Boom Truck","1318 Vaccum Truck","1319 Compressor","1323 WATER TRUCK","1332 Cozad Flat Bed","1335 FLATBED","1339 Dump Truck Ford","1342 CAMPER TRAILER","1343 THOR TRAILER","1346 Forklift","1355 Flatbed Trailer","1358 FLATBED","1359 Dump Truck","1361 Dump Truck GMC","1362 Dump Truck Ford","1364 SEADOO TRAILER","1369 Sweeper Attch","1371 Compressor","1372 Trailer Vacuum","1376 Generator","1377 Compressor","1378 Compressor","1379 Light tower","1383 HDPE TRAILER","1384 Box Van","1385 Boom Truck","1387 Chevy Truck","1388 Dump Truck Ford","1391 Trailer Wire spool","1392 Trailer Wire spool","1395 Trailer Wire spool","1398 PARKER TRAILER","1399 Truck Transport","1400 Dump Truck Ford","1401 INERSOL RAND COMP","1403 TILT","1404 TRAILER FLAT BED","1405 Trailer flatbed","1407 Trailer","1408 Trailer for Equipment","1409 Water Trailer","1411 5TH WHEEL TRAILER","1412 Forklift JBC","1417 ENCLOSED TRAILER","1418 MONTANA TANK SILO TRAILER","1421 Forklift","1422 Forklift","1424 Dump Truck Ford F350","1425 Dump Truck Ford","1437 Dump Truck GMC","1439 GMC","1444 Ford F-550","1447 Compressor Ingersol Rand","1448 Compressor Ingersol Rand","1449 Compressor Ingersol Rand","1450 Sweeper","1452 Dump Truck Ford F550","1453 Flatbed Ford","1455 Flatbed Ford","1456 Trailer-Wire","1461 Flatbed Trailer","1462 Eager Beaver Trailer","1466 Trailer Water","1467 DIABLO EQUIPMENT Trailer","1469 Compressor","1470 Flatbed","1473 DIRT TRAILER","1475 Dump Truck Ford","1476 MILLER FLATBED TRAILER 2 AXL","1477 HOME MADE LITTLE WHITE TRAILER","1478 Flat bed Trl 1 axl","1479 CEMENT BUGGEY","1480 CEMENT BUGGY","1481 Dump Truck Ford","1483 BOAT TRAILER","1484 Dump Truck Ford","1486 Trailer Vacuum","1487 Vaccum machine","1490 Van Threading","1492 Flatbed Ford","1494 Ford F-550","1496 Scissor lift","1499 BOAT TRAILER","1500 Ford F-450","1504 WATER TRAILER","1506 Flatbed Ford","1508 TRAILER VAN","1509 CAMPER FUN RUNNER","1512 Ford F-450","1513 Flatbed Ford","1515 Flatbed Ford","1516 FORD E-350 Van Threading","1520 Trailer","1521 Trailer","1522 Bucket Truck","1523 Flatbed Chevy","1524 Trailer-vacuum","1525 Quad runner","1529 HDPE Trailer BUTLER Woodland","1530 CONCRETE SAW TRAILER","1531 Compressor Atlas","1532 Compressor Atlas copco","1533 Ford F-550","1535 Bucket Truck","1536 Compressor Ingersol Rand","1537 Compressor Ingersol Rand","1538 Trailer for pole","1539 Compressor Ingersoll Rand","1540 Compressor Ingersol Rand","1541 Ford F-550","1543 Ford F-450","1544 Ford F-450","1545 Ford F-450","1546 Freightliner","1548 Bucket Truck","1549 Bucket Truck","172 Camper","173 P/U","1773 Welder","1801 Welder Wire Feed Shop","1866 LIGHT TOWER","1867 Arrowboard","1873 Light Tower","1891 Arrow board","1892 SMALL WIRE TRAILER","196 Ford F-250","20001 Vacuum Truck","20002 Vacuum Truck","20005 Ford F-350 SD","20011 Dump Truck","20012 Flatbed Truck Ford","20017 Flatbed GMC Truck","20019 Ford F-450 Truck","20020 Flatbed Ford Truck","20021 Flatbed Ford F450 Truck","20023 Chevrolet 3500 Truck","20024 Flatbed Chevrolet 3500","20027 Flatbed Truck Chevrolet 3500","20030 Ford F-550","20038 Bucket Truck","20039 Ford F-450","20040 GMC C5500 Flatbed Truck","20041 Tow Truck","20042 Ford F-350","20046 Transport Peterbilt","20049 Ford F-250","20051 Ford F-750 Boom Truck Woodland","20052 Water Truck F750","20053 Ford Utility Truck 550 XL","20054 Ford Utility Truck F550 XL","20055 Dump Truck Ford F550 3 Yard","20056 Dump Truck Ford F550 3 YARD","20057 Dump Truck Ford F550 3 Yard","20058 Dump Truck Ford F550","20059 Ford F550 Cab Chassi 3 YARD DUMP","20060 Ford F550 XL Cab Chassi LOOPERS","20061 Ford F-250 SM UTILITY TRUCK","20062 Ford F-250 SM-Utility Truck","20063 Ford F-250 Small Utility Truck","20064 Ford F-250","20065 Ford F-250 Sm Utility Truck","20066 Ford F-250","20067 Dump Truck Ford F650","20068 Dump Truck Ford F650 5 Yard","20069 Dump Truck Ford F650 5 YD","20070 Bucket Truck","20071 Ford F-550 SAW TRUCK LOANER","20072 Ford F-550 Flatbed","20073 Flatbed F450","20074 Ford F-450","20075 Ford F-450 Loaner Eastbay","20076 Ford F-450","20077 Ford F-450","20078 Ford F-450","20079 Ford F-450","20080 FORD F-750 CRANE TRUCK","20081 Ford F-450","20082 Ford F-550 SAW TRUCK","20083 FORD DIGGER TRUCK","20084 FORD F-350 PICK-UP","20085 FORD F-350 PICK-UP","20086 FORD F-550 DUMP TRUCK","20087 FORD F-550","20088 FORD F-550","20089 FORD F-550","20090 KENWORTH CRANE TRUCK","20091 FORD F-550 UTILITY TRUCK","20092 FORD F-550","20093 FORD F-650 DUMPBED TRUCK","20094 FORD F-550","20095 FORD F-550 XL CONTRACTOR TRUCK","20096 FORD F-550 XL CONTRACTOR TRUCK","20097 FORD F-550 XL COMBO TRUCK","20098 FORD F-550 COMBO TRUCK","20099 FORD F-550 XL CONTRACTOR TRUCK","20100 FORD F-550 XL CONTRACTOR TRUCK","20101 FORD F-550 XL SAW TRUCK","20102 FORD F-550 XL CONTRACTOR TRUCK","20103 FORD F-550 XL SAW TRUCK","20104 FORD F-550 FLATBED TRUCK","20105 FORD F-550 SAW TRUCK","20106 FORD F-650 DUMP TRUCK","20107 FORD F-550 FLATBED","20108 FORD F-550 FLATBED TRUCK","20109 FORD F-550 DUMP TRUCK","20110 FORD F-550 DUMP TRUCK","20111 PETERBILT BORE RIG","20112 FORD F-550 XL MECHANIC TRUCK","20113 FORD F-550 XL COMBO BODY","20114 FORD F-550 FLATBED TRUCK","20115 FORD F350 XLT PICK-UP TRUCK","20116 FORD F-350 XLT PICK-UP TRUCK","20117 FORD F-350 XLT PICK-UP TRUCK","20118 INTERNATIONAL DURA STAR FLATBED TRUCK","20119 FORD F-550 XL FLATBED TRUCK","20120 FORD F-650 S.D DUMP TRUCK","20121 FORD F-650 S.D DUMP TRUCK","20122 FORD F-550 XL UTILITY TRUCK","20123 FORD F-550 XL UTILITY TRUCK","20124 FORD F-550 XL COMBO TRUCK","20125 FORD F-350 XLT CREW CAB TRUCK","20126 FORD F-550 XL FLATBED TRUCK","20127 FORD F-550 XL FLATBED TRUCK","20128 FORD F-550 XL COMBO TRUCK","20129 FORD F-550 XL UTILITY TRUCK","20130 FORD F-550 XL UTILITY TRUCK","20131 FORD F-550 XL UTILITY TRUCK","20132 FORD F-550 XL UTILITY TRUCK","20133 FORD F-650 S.D DUMP TRUCK","20134 FORD F-650 S.D FLATBED TRUCK","20135 FORD F-550 XL DUMP TRUCK","20136 FORD F-550 XL DUMP TRUCK","20137 FORD F-650 S.D FLATBED TRUCK","20138 FORD F-550 XL BUCKET TRUCK","20139 FORD F-550 XL BUCKET TRUCK","20140 FORD F-550 XL BUCKET TRUCK","20141 FORD F-550 XL BUCKET TRUCK","20142 FORD F-550 XL BUCKET TRUCK","20143 FORD F-550 XL BUCKET TRUCK","20144 FORD F-550 XL BUCKET TRUCK","20145 FORD F-550 XL BUCKET TRUCK","20146 FREIGHTLINER 10WHEEL DUMP TRUCK","20147 PETERBILT 10 WHEEL DUMP TRUCK","20148 FORD F-550 XL BUCKET TRUCK","20149 FORD F-550 XL BUCKET TRUCK","20150 FORD F-550 CONTRACTORS TRUCK","20151 FORD F-550 CONTRACTORS TRUCK","20152 FORD F-550 CONTRACTORS TRUCK","20153 FORD F-550 CONTRACTORS TRUCK","20154 FORD F-350 XL PICK-UP TRUCK","20155 FORD F-550 CONTRACTORS TRUCK","20156 PETERBILT BORE RIG","20157 FORD F-350 UTILITY TRUCK","20158 FORD F-550 UTILITY TRUCK","20159 FORD F-350 PICK-UP TRUCK","20160 FORD F-550 CONTRACTOR TRUCK","20161 FORD F-550 UTILITY TRUCK","20162 FORD F-550 DUMP TRUCK","20163 FORD F-550 DUMP TRUCK","20164 FORD F-550 CONTRACTOR TRUCK","20165 FORD F-550 CONTRACTOR TRUCK","20166 FORD F-550 CONTRACTOR TRUCK","20167 FORD F-550 CONTRACTOR TRUCK","20168 FORD F-550 DUMP TRUCK","20169 FORD F-550 UTILITY TRUCK","20170 FORD F-550 UTILITY TRUCK","20171 FORD F-550 UTILITY TRUCK","20172 FORD F-550 UTILITY TRUCK","20173 FORD F-250 UTILITY TRUCK","20174 FORD F-550 DUMP TRUCK","20175 FORD F-550 DUMP TRUCK","20176 FORD F550 DUMP TRUCK","20177 FORD F550 FLATBED TRUCK","20178 FORD F550 DUMP TRUCK","20179 FORD F350 PICK-UP TRUCK","20180 FORD F-550 DUMP TRUCK","20181 FORD F-350 PICK UP TRUCK","20182 FORD F-350 PICK UP TRUCK","20183 FORD F-550 BUCKET TRUCK","20184 DODGE RAM 550 STAKE BED TRUCK","20185 FORD F-650 VACUUM TRUCK","20186 FORD F350 PICK UP","20187 FORD F350 PICK UP","20188 FORD F650 VAC TRUCK","20189 FORD F-550 COMBO TRUCK","20190 FORD F-550 UTILITY TRUCK","20191 FREIGHTLINER DUMP TRUCK","20192 FORD F-550 CONTRACTOR TRUCK","20193 FORD F-550 CONTRACTOR TRUCK","20194 FORD F-550 DUMP TRUCK","20195 FORD F-550 BUCKET TRUCK","20196 FORD F-550 BUCKET TRUCK","20197 FORD F-650 DUMP TRUCK","20198 FORD F-550 DUMP TRUCK","20199 FORD F-350 UTILITY TRUCK","20200 FORD F-550 TRAFFIC CONTROL TRUCK","20201 FORD F-350 UTILITY TRUCK","20202 FORD F-550 DUMP TRUCK","20203 MACK TRANSPORT TRUCK","20204 FORD F-550 S.D. DUMP TRUCK","20205 FORD F-350 UTILITY TRUCK","20206 FREIGHTLINER 10 WHEEL DUMP TRUCK","20207 FORD F550 BUCKET TRUCK","20208 FORD F250 UTILITY TRUCK","20209 FORD F-550 UTILITY TRUCK","20210 FORD F550 BUCKET TRUCK","20211 FORD F550 BUCKET TRUCK","20212 FORD F550 BUCKET TRUCK","20213 FORD F550 BUCKET TRUCK","20214 10 WHEEL DUMP TRUCK","20215 Peterbilt Bore Truck","20216 BUCKET TRUCK","20217 FLATBED TRUCK","20218 10 WHEEL VACUUM TRUCK","20219 FORD F-350 PICKUP","20220 FORD F250 PICK-UP","20221 FORD F350 XL PICK-UP","20222 FORD F350 FLATBED","20223 FORD F350 UTILITY TRUCK","20224 FORD F-550 BUCKET TRUCK","20225 FORD F-550 XLT STEAKBED","60001 Piranha Iron Worker","60002 Truck Lifts","60003 Truck Lift","60005 SMOKE MACHINE","60006 TRUCKLIFT","60007 AIR COMPRESSOR","60008 SHOP TRUCK LIFTS","60009 SNAP-ON SCAN TOOL","60010 TRUCK LIFTS","60011 PORTABLE WELDER","60012 SMOKE MACHINE","60013 PRESSURE WASHER","60014 SHOP LIFTS"];
@@ -1157,6 +1165,10 @@ window.addEventListener('afterprint',  cleanupPrintView);
 const DRAFT_KEY = 'srDraft';
 const FORM_SELECTOR = 'input:not([type=password]),select,textarea';
 let _draftTimer = null;
+// Fields outside the service-record form: the BIT year-log persists to the
+// shared store instead of the draft, and the dashboard is read-only. Neither
+// belongs in a draft, and neither should be wiped by New Record.
+const isOtherTab = el => !!(el.closest('#bit-wrap') || el.closest('#dash-wrap'));
 
 function saveDraftNow() {
   try {
@@ -1164,7 +1176,7 @@ function saveDraftNow() {
     // BIT fields are excluded — they persist to the shared sf-bit.json store
     // (per unit per year), not to the per-machine draft.
     document.querySelectorAll(FORM_SELECTOR).forEach((el, i) => {
-      if (el.closest('#bit-wrap')) return;
+      if (isOtherTab(el)) return;
       const k = el.id || el.name || ('f' + i);
       s[k] = el.type === 'checkbox' ? el.checked : el.value;
     });
@@ -1180,7 +1192,7 @@ function restoreDraft() {
     const raw = localStorage.getItem(DRAFT_KEY); if (!raw) return;
     const s = JSON.parse(raw);
     document.querySelectorAll(FORM_SELECTOR).forEach((el, i) => {
-      if (el.closest('#bit-wrap')) return;
+      if (isOtherTab(el)) return;
       const k = el.id || el.name || ('f' + i);
       if (!(k in s)) return;
       if (el.type === 'checkbox') el.checked = !!s[k];
@@ -1189,8 +1201,8 @@ function restoreDraft() {
     document.querySelectorAll('textarea').forEach(autoExpand);
   } catch (_) {}
 }
-document.addEventListener('input',  e => { if (e.target.matches(FORM_SELECTOR) && !e.target.closest('#bit-wrap')) saveDraft(); });
-document.addEventListener('change', e => { if (e.target.matches(FORM_SELECTOR) && !e.target.closest('#bit-wrap')) saveDraft(); });
+document.addEventListener('input',  e => { if (e.target.matches(FORM_SELECTOR) && !isOtherTab(e.target)) saveDraft(); });
+document.addEventListener('change', e => { if (e.target.matches(FORM_SELECTOR) && !isOtherTab(e.target)) saveDraft(); });
 // Flush pending draft on close so nothing typed in the last 400ms is lost
 window.addEventListener('beforeunload', saveDraftNow);
 
@@ -1204,8 +1216,10 @@ async function clearForm(skipConfirm) {
   ))) return;
   try { localStorage.removeItem('srDraft'); } catch(_) {}
   // #bit-wrap is excluded — the BIT year-log is its own form with its own clear.
-  document.querySelectorAll('input:not([type=password])').forEach(el => { if (el.closest('#bit-wrap')) return; el.type==='checkbox'?(el.checked=false):(el.value=''); });
-  document.querySelectorAll('select').forEach(el => { if (el.closest('#bit-wrap')) return; el.selectedIndex=0; });
+  // #dash-wrap too: it's a read-only view, and a control added there later
+  // must not be wiped by New Record.
+  document.querySelectorAll('input:not([type=password])').forEach(el => { if (isOtherTab(el)) return; el.type==='checkbox'?(el.checked=false):(el.value=''); });
+  document.querySelectorAll('select').forEach(el => { if (isOtherTab(el)) return; el.selectedIndex=0; });
   document.querySelectorAll('textarea').forEach(el => { el.value=''; autoExpand(el); });
   clearSignature();
   equipResults.hidden=true; equipClear.style.display='none';
@@ -1910,13 +1924,33 @@ let _bitStatusTimer = null;
 
 function showTab(t) {
   activeTab = t;
-  byId('sr-wrap').hidden  = t !== 'sr';
-  byId('bit-wrap').hidden = t !== 'bit';
+  byId('sr-wrap').hidden   = t !== 'sr';
+  byId('bit-wrap').hidden  = t !== 'bit';
+  byId('dash-wrap').hidden = t !== 'dash';
   byId('tab-sr').classList.toggle('active', t === 'sr');
   byId('tab-bit').classList.toggle('active', t === 'bit');
+  byId('tab-dash').classList.toggle('active', t === 'dash');
   if (t === 'bit' && !bitInited) initBit();
+  if (t === 'dash') refreshDashboard();
   // Textareas measure 0 while hidden — re-expand the ones on the shown page
-  document.querySelectorAll((t === 'sr' ? '#sr-wrap' : '#bit-wrap') + ' textarea.auto-expand').forEach(autoExpand);
+  if (t !== 'dash') {
+    document.querySelectorAll((t === 'sr' ? '#sr-wrap' : '#bit-wrap') + ' textarea.auto-expand').forEach(autoExpand);
+  }
+}
+
+// The dashboard is management data — fleet-wide compliance, defect aging, and
+// per-tech throughput — so it sits behind the same admin PIN as the equipment
+// list rather than being one click away on a shared shop terminal. Unlocking
+// lasts for the session; closing the app re-locks it.
+let dashUnlocked = false;
+function openDashboardTab() {
+  if (dashUnlocked) { showTab('dash'); return; }
+  requirePin(ok => {
+    if (!ok) return;
+    dashUnlocked = true;
+    byId('tab-dash').innerHTML = '&#128202; Fleet Dashboard';
+    showTab('dash');
+  });
 }
 
 function bitItems()    { return bitType === 'truck' ? BIT_TRUCK_ITEMS : BIT_TRAILER_ITEMS; }
@@ -2703,11 +2737,6 @@ async function loadFleetData() {
   try { bitDB        = await window.electronAPI.getBit()      || {}; } catch (_) {}
 }
 
-async function openDashboard() {
-  byId('dashboard-modal').hidden = false;
-  byId('dash-content').innerHTML = '<div class="empty-state">Loading&hellip;</div>';
-  await refreshDashboard();
-}
 async function refreshDashboard() {
   if (_dashLoading) return;
   _dashLoading = true;
@@ -2859,7 +2888,7 @@ async function doRestore(stamp) {
         'Previous files were saved to backups\\' + r.safety + '.', 'Restore Complete');
       await loadFleetData();
       refreshFleetBadges();
-      if (!byId('dashboard-modal').hidden) renderDashboard();
+      if (activeTab === 'dash') renderDashboard();
     } else await sfAlert((r && r.error) || 'Restore failed.', 'Restore Failed');
   } catch (_) { await sfAlert('Restore failed.', 'Restore Failed'); }
 }
@@ -2887,7 +2916,7 @@ async function initFleet() {
   // refreshing a form or a modal the tech is typing into would fight them.
   if (window.electronAPI && window.electronAPI.onSharedDataChanged) {
     window.electronAPI.onSharedDataChanged(() => {
-      if (!byId('dashboard-modal').hidden) refreshDashboard();
+      if (activeTab === 'dash') refreshDashboard();
     });
   }
 }

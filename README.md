@@ -72,10 +72,12 @@ This app replaces it with a single-screen, scrollable form that:
 - **Defect Tracking** , DEF items from BIT sheets and flagged checklist
   items become open defects automatically on save; resolve with a note
 - **Unit File** , everything known about one unit on a single screen
-- **Fleet Dashboard** , read-only roll-up for whoever answers for the
-  fleet: BIT compliance, open-defect aging, overdue PM, monthly
-  throughput by tech. Updates live as other techs' work syncs in, and
-  exports to CSV for the office
+- **Fleet Dashboard** (PIN-protected), a third tab alongside Service
+  Record and BIT. Read-only roll-up for whoever answers for the fleet:
+  BIT compliance, open-defect aging, overdue PM, monthly throughput by
+  tech. Updates live as other techs' work syncs in, and exports to CSV
+  for the office. Behind the admin PIN because per-tech throughput isn't
+  something to leave one click away on a shared shop terminal
 
 ### Workflow tools
 - **Equipment Manager** (PIN-protected), add/edit/delete the master
