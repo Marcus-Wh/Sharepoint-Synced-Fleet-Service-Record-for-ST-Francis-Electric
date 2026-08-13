@@ -770,9 +770,12 @@
         <button type="button" class="equipment-clear" id="equipment-clear" aria-label="Clear">&times;</button>
         <div class="equipment-results" id="equipment-results" hidden></div>
       </div>
+      <!-- Code of the last unit picked. Rides along in the draft so pickAsset
+           can still tell auto-filled details from hand-typed ones after a restart. -->
+      <input type="hidden" id="last-picked-code">
       <div class="equipment-meta" id="equipment-meta">Type a unit number, make, or description.</div>
     </div>
-    <div class="info-cell"><label>Location</label><input type="text" id="job-number" placeholder="JOB-0000"></div>
+    <div class="info-cell"><label>Location</label><input type="text" id="job-number" placeholder="Job site or shop"></div>
     <div class="info-cell"><label>Technician</label><input type="text" id="technician" placeholder="Name"></div>
   </div>
 
@@ -891,8 +894,8 @@
       </div>
     </div>
     <div style="padding-left:16px;border-left:1px solid var(--rule)">
-      <div style="font-size:9px;font-weight:700;letter-spacing:1.5px;text-transform:uppercase;color:var(--label-color);margin-bottom:4px">Job #</div>
-      <!-- Mirrors the Job # from the top info grid (auto-synced in JS). -->
+      <div style="font-size:9px;font-weight:700;letter-spacing:1.5px;text-transform:uppercase;color:var(--label-color);margin-bottom:4px">Location</div>
+      <!-- Mirrors the Location from the top info grid (auto-synced in JS). -->
       <div id="job-number-display" style="border-bottom:2px solid var(--ink);font-family:'Barlow Condensed',sans-serif;font-size:22px;font-weight:900;color:var(--ink);letter-spacing:1px;min-height:32px;line-height:32px;">&nbsp;</div>
       <div style="margin-top:10px;font-size:9px;font-weight:700;letter-spacing:1.5px;text-transform:uppercase;color:var(--label-color)">Date Out <span style="font-weight:400;color:var(--meta-color);letter-spacing:0;text-transform:none">(when returned to service)</span></div>
       <input type="date" id="date-out" style="border:none;border-bottom:1px solid var(--rule);font-family:'Barlow',sans-serif;font-size:12px;width:100%;outline:none;background:transparent;color:var(--ink);margin-top:3px">
@@ -1036,16 +1039,33 @@ function renderPickerResults(q) {
   equipResults.hidden = false;
 }
 
+// The asset behind #last-picked-code, or null if nothing was picked yet.
+function lastPickedAsset() {
+  const el = document.getElementById('last-picked-code');
+  const code = el && el.value;
+  return code ? (equipmentDB.find(x => x.code === code) || null) : null;
+}
+
 function pickAsset(a) {
+  // Switching units must replace the details the previous unit auto-filled,
+  // but never clobber something the tech typed by hand. A field is ours to
+  // rewrite only if it's empty or still holds the previous unit's value.
+  const prev = lastPickedAsset();
+  const fill = (id, next, prevVal) => {
+    const el = document.getElementById(id); if (!el) return;
+    const mine = !el.value || (prevVal && el.value === String(prevVal));
+    if (mine) el.value = next == null ? '' : next;
+  };
   equipInput.value = a.code + (a.desc ? ' ' + a.desc : '');
-  const yr = document.getElementById('equipment-year'), mk = document.getElementById('equipment-make'), mo = document.getElementById('equipment-model'), vi = document.getElementById('equipment-vin');
-  if (yr && !yr.value && a.year)  yr.value  = a.year;
-  if (mk && !mk.value && a.make)  mk.value  = a.make;
-  if (mo && !mo.value && a.model) mo.value  = a.model;
-  if (vi && !vi.value && a.vin)   vi.value  = a.vin;
+  fill('equipment-year',  a.year,  prev && prev.year);
+  fill('equipment-make',  a.make,  prev && prev.make);
+  fill('equipment-model', a.model, prev && prev.model);
+  fill('equipment-vin',   a.vin,   prev && prev.vin);
+  fill('mil-code',        a.code,  prev && prev.code);
   equipMeta.textContent = [a.make && 'Make: '+a.make, a.model && 'Model: '+a.model, a.year && 'Year: '+a.year].filter(Boolean).join(' • ') || 'Equipment selected.';
   equipResults.hidden = true; equipClear.style.display = 'block';
-  const mc = document.getElementById('mil-code'); if (mc && !mc.value) mc.value = a.code;
+  const lp = document.getElementById('last-picked-code'); if (lp) lp.value = a.code;
+  saveDraft(); // programmatic .value changes fire no input event
 }
 
 equipInput.addEventListener('focus', () => { renderPickerResults(equipInput.value.trim()); equipClear.style.display = equipInput.value ? 'block':'none'; });
@@ -1233,7 +1253,7 @@ function setDefaults() {
 }
 document.getElementById('technician').addEventListener('change', function() { try { localStorage.setItem('lastTech', this.value); } catch (_) {} });
 
-// Footer "Job #" is a large read-only display that mirrors the top input
+// Footer "Location" is a large read-only display that mirrors the top input
 function syncJobDisplay() {
   const src = document.getElementById('job-number');
   const dst = document.getElementById('job-number-display');
