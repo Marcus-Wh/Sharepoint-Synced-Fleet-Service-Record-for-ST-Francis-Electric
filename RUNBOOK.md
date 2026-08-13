@@ -204,6 +204,9 @@ log and the pull requests.
 | 1.5.1 | 2026-08-13 | The block beside the signature read "Job #" after the top field was renamed to Location — both now say Location. Fixed: switching the vehicle on a record left the previous unit's year, make, model, VIN, and unit # behind (see §8). |
 | 1.5.0 | never published | Built, but the manifest was never pointed at it. Per-PC data shards, record identity, hashed admin PIN, dashboard behind the PIN. Its changes reached techs through 1.5.1. |
 | 1.4.0 | 2026-07-13 | Fleet menu: maintenance trackers, defect tracking, unit file. Daily backups of shared data. CI added. |
+| 1.3.0 | 2026-07-13 | BIT Inspection tab: digital CHP 108 (Rev. 6-05) year-log, one sheet per unit per year. Truck/tractor and trailer checklists, monthly inspector signatures, service/repair report. Saves to `sf-bit.json`, prints one-page landscape. |
+| 1.2.1 | 2026-07-06 | First version techs could auto-update to — the manifest + `updater.bat` mechanism in §3 starts here. Also custom in-app dialogs (native confirm/alert was causing the focus-loss in §8), parts list with CSV import/export, rolling file log, atomic JSON writes. |
+| 1.2.0 and earlier | 2026-05-28 and before | Hand-installed from a USB kit; no auto-update, so nothing before 1.2.1 is in `installers\`. Build artifacts are still in `dist\` if one is ever needed. |
 
 Techs on 1.4.0 upgrade straight to 1.5.1, so the 1.5.1 release notes in
 `app-version.json` lead with the 1.5.0 shard change — that is the part they
