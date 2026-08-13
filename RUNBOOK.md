@@ -52,6 +52,8 @@ OneDrive does the rest.
 
 ## 3. Publishing an update
 
+**Currently published: 1.5.1** (2026-08-13). See §9 for what shipped when.
+
 1. On your dev PC: verify in dev mode first (`dev-launch.bat`). **Do not build
    before the change is verified running.**
 2. Bump `version` in `package.json`.
@@ -63,8 +65,8 @@ OneDrive does the rest.
 
 ```json
 {
-  "version": "1.5.0",
-  "installer": "installers/SF Service Record Setup 1.5.0.exe",
+  "version": "1.5.1",
+  "installer": "installers/SF Service Record Setup 1.5.1.exe",
   "notes": "What changed, in words a tech will understand.",
   "mandatory": false
 }
@@ -175,6 +177,11 @@ Restore re-prompt every time.
   `main.js` (`appendShard`, `upsertShard`, `deleteShard`, `saveShardedKeyed`).
 - **The PIN check belongs in main.** The renderer gate is convenience only;
   anything destructive re-verifies in `main.js`.
+- **Equipment autofill overwrites only what it wrote.** `pickAsset` in
+  `index.html` rewrites year/make/model/VIN/unit # only when the field is empty
+  or still holds the previously picked unit's value — tracked in the hidden
+  `#last-picked-code`. Guarding on `!el.value` instead (as it did before 1.5.1)
+  strands the old vehicle's VIN on the record when a tech switches units.
 
 Tests:
 
@@ -184,3 +191,20 @@ npx electron test/smoke.js     # boots the real renderer, ~15s
 ```
 
 Both run in CI on every push and pull request (`.github/workflows/ci.yml`).
+
+---
+
+## 9. What shipped when
+
+Only what a maintainer needs to know months later. Full detail is in the git
+log and the pull requests.
+
+| Version | Published | What changed |
+|---|---|---|
+| 1.5.1 | 2026-08-13 | The block beside the signature read "Job #" after the top field was renamed to Location — both now say Location. Fixed: switching the vehicle on a record left the previous unit's year, make, model, VIN, and unit # behind (see §8). |
+| 1.5.0 | never published | Built, but the manifest was never pointed at it. Per-PC data shards, record identity, hashed admin PIN, dashboard behind the PIN. Its changes reached techs through 1.5.1. |
+| 1.4.0 | 2026-07-13 | Fleet menu: maintenance trackers, defect tracking, unit file. Daily backups of shared data. CI added. |
+
+Techs on 1.4.0 upgrade straight to 1.5.1, so the 1.5.1 release notes in
+`app-version.json` lead with the 1.5.0 shard change — that is the part they
+notice, not the label fix.
